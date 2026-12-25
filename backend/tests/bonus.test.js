@@ -75,7 +75,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   setSummaryFormatter(null);
-  delete process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = '';
   await Promise.all([
     User.deleteMany({}),
     Match.deleteMany({}),

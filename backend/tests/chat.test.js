@@ -61,7 +61,7 @@ beforeEach(async () => {
   ]);
   chatRateLimiter.reset();
   setModerationHandler(null);
-  delete process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = '';
 
   app = createApp();
   server = http.createServer(app);

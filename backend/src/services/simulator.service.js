@@ -15,7 +15,7 @@ const { enqueueBallCommentary } = require('./ai/commentary.service');
 const { generateInningsSummary } = require('./ai/summary.service');
 
 const DEMO_MATCH_ID = 'demo';
-const LEASE_TTL_MS = 15000;
+const LEASE_TTL_MS = 10000;
 
 const DEFAULT_HOME_TEAM = {
   name: 'India XI',

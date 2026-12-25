@@ -46,7 +46,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await Promise.all([Match.deleteMany({}), Ball.deleteMany({})]);
-  delete process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = '';
   setCommentaryGenerator(null);
   setCommentaryBroadcaster(null);
   setCommentaryRetryDelay(0);

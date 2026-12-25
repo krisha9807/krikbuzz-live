@@ -26,7 +26,13 @@ const isPlaceholderKey = (key) => {
 };
 
 const getGeminiConfig = () => {
-  const rawKey = (process.env.GEMINI_API_KEY || env.geminiApiKey || '').trim();
+  const hasExplicitEnv = Object.prototype.hasOwnProperty.call(
+    process.env,
+    'GEMINI_API_KEY'
+  );
+  const rawKey = (
+    hasExplicitEnv ? process.env.GEMINI_API_KEY : env.geminiApiKey || ''
+  ).trim();
   const apiKey = isPlaceholderKey(rawKey) ? '' : rawKey;
   const model = (
     process.env.GEMINI_MODEL ||

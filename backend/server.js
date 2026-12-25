@@ -53,6 +53,8 @@ const startServer = async () => {
     process.exit(1);
   });
 
+  let simRetryTimer = null;
+
   server.listen(env.port, async () => {
     console.log(
       `[SERVER] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`
@@ -60,12 +62,30 @@ const startServer = async () => {
     console.log(`[SERVER] Health endpoint: http://localhost:${env.port}/api/health`);
     console.log(`[SERVER] WebSocket endpoint: ws://localhost:${env.port}/ws?matchId=demo&since=0`);
 
-    // Start simulator ONLY after successfully binding the server port
+    // Start simulator ONLY after successfully binding the server port.
+    // If a previous crashed/restarting instance briefly holds the MongoDB lease,
+    // retry automatically until the lease expires instead of giving up permanently.
     if (dbStatus.connected && process.env.SIMULATOR_AUTO_START !== 'false') {
-      try {
-        await simulatorService.start();
-      } catch (err) {
-        console.error(`[SIM] Failed to start simulator: ${err.message}`);
+      const tryStartSimulator = async () => {
+        try {
+          const result = await simulatorService.start();
+          if (result && result.started) {
+            if (simRetryTimer) {
+              clearInterval(simRetryTimer);
+              simRetryTimer = null;
+            }
+          } else if (result?.reason === 'lease_held_by_another_instance') {
+            console.log('[SIM] Waiting for previous simulator lease to expire before retrying...');
+          }
+        } catch (err) {
+          console.error(`[SIM] Failed to start simulator: ${err.message}`);
+        }
+      };
+
+      await tryStartSimulator();
+      if (!simulatorService.getStatus().isRunning) {
+        simRetryTimer = setInterval(tryStartSimulator, 5000);
+        if (typeof simRetryTimer.unref === 'function') simRetryTimer.unref();
       }
     } else if (!dbStatus.connected) {
       console.warn(
@@ -76,6 +96,10 @@ const startServer = async () => {
 
   const shutdown = async (signal) => {
     console.log(`[SERVER] Received ${signal}. Shutting down gracefully...`);
+    if (simRetryTimer) {
+      clearInterval(simRetryTimer);
+      simRetryTimer = null;
+    }
     await simulatorService.stop();
     await wsManager.close();
     await redisBus.disconnect();
