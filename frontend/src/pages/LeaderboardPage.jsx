@@ -6,16 +6,21 @@ export function LeaderboardPage() {
   const { match, lastEvent, wsStatus } = useMatchStream();
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6 animate-fade-up">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-kb-text">Match Leaderboard</h1>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-kb-gold">
+            Fan Rankings
+          </p>
+          <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-kb-text">
+            Match Leaderboard
+          </h1>
           <p className="mt-1 text-sm text-kb-secondary">
-            Database-backed standings for the live match, updated over WebSocket after each completed over.
+            Database-backed standings updated automatically over WebSocket after each completed over.
           </p>
         </div>
         <StatusBadge
-          status={wsStatus === 'live' ? 'online' : 'loading'}
+          status={wsStatus === 'live' ? 'live' : 'loading'}
           label={wsStatus === 'live' ? 'WS LIVE' : 'CONNECTING'}
         />
       </div>

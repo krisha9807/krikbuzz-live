@@ -6,16 +6,21 @@ export function AskMatchPage() {
   const { match, wsStatus, lastSeq } = useMatchStream();
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6 animate-fade-up">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-kb-text">Ask the Match</h1>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-kb-primary">
+            Gemini Powered
+          </p>
+          <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-kb-text">
+            Ask the Match
+          </h1>
           <p className="mt-1 text-sm text-kb-secondary">
-            Ask natural-language questions grounded strictly in verified MongoDB match statistics.
+            Ask natural-language cricket questions grounded strictly in verified MongoDB statistics.
           </p>
         </div>
         <StatusBadge
-          status={wsStatus === 'live' ? 'online' : 'loading'}
+          status={wsStatus === 'live' ? 'live' : 'loading'}
           label={wsStatus === 'live' ? `DATA SEQ #${lastSeq}` : 'SYNCING'}
         />
       </div>

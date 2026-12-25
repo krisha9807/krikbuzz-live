@@ -1,9 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  AlertCircle,
+  ChevronUp,
+  Clock,
+  Loader2,
+  MessageSquare,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
 import Card from './Card';
 import Button from './Button';
 import LoadingSpinner from './LoadingSpinner';
 import EmptyState from './EmptyState';
+import { UserAvatar } from './BroadcastUI';
 import { useAuth } from '../context/AuthContext';
 import { fetchChatMessages, sendChatMessage } from '../services/api';
 
@@ -147,39 +158,68 @@ export function ChatPanel({ matchId = 'demo', lastChatMessage = null }) {
     }
   };
 
-  const bannerStyles = {
-    ratelimit: 'border-amber-500/40 bg-amber-500/10 text-amber-200',
-    moderation: 'border-red-500/40 bg-red-500/10 text-red-200',
-    error: 'border-red-500/30 bg-red-500/10 text-red-300',
+  const bannerConfig = {
+    ratelimit: {
+      style: 'border-kb-gold/40 bg-kb-gold/10 text-kb-gold',
+      icon: Clock,
+      label: `Rate Limit${cooldownSeconds > 0 ? ` (${cooldownSeconds}s)` : ''}`,
+    },
+    moderation: {
+      style: 'border-kb-danger/45 bg-kb-danger/10 text-red-200',
+      icon: ShieldAlert,
+      label: 'Moderation',
+    },
+    error: {
+      style: 'border-kb-danger/35 bg-kb-danger/10 text-red-200',
+      icon: AlertCircle,
+      label: 'Error',
+    },
   };
 
   return (
     <section aria-labelledby="chat-heading" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 id="chat-heading" className="text-xl font-semibold text-kb-text">
-            Live Fan Chat
+          <h2
+            id="chat-heading"
+            className="font-display text-lg font-bold text-kb-text flex items-center gap-2"
+          >
+            <MessageSquare className="h-5 w-5 text-kb-primary" aria-hidden="true" />
+            Match Room
           </h2>
-          <p className="text-xs text-kb-secondary">
-            AI-moderated match chat · Max 5 messages per 10 seconds
+          <p className="mt-0.5 text-xs text-kb-secondary flex items-center gap-1.5">
+            <ShieldCheck className="h-3.5 w-3.5 text-kb-primary shrink-0" aria-hidden="true" />
+            Gemini-moderated chat · Max 5 messages per 10 seconds
           </p>
         </div>
-        <span className="font-mono text-xs text-kb-secondary">
-          match: {matchId}
+        <span className="rounded-full border border-kb-border bg-kb-surface px-2.5 py-0.5 font-mono text-[11px] text-kb-secondary">
+          room: {matchId}
         </span>
       </div>
 
       <Card className="p-0 overflow-hidden flex flex-col">
+        {/* Room Header */}
+        <div className="flex items-center justify-between px-4 py-3 border-b border-kb-border bg-kb-surface/50">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-kb-primary animate-pulse-dot" aria-hidden="true" />
+            <span className="text-xs font-semibold text-kb-text">Live Supporters Feed</span>
+          </div>
+          <span className="text-[11px] text-kb-secondary tabular-nums">
+            {messages.length} loaded
+          </span>
+        </div>
+
         {/* Message List */}
-        <div className="h-80 overflow-y-auto p-4 space-y-3 bg-kb-bg/40">
+        <div className="h-[26rem] overflow-y-auto px-4 py-4 space-y-3.5 bg-kb-bg/55">
           {hasMore && (
-            <div className="flex justify-center pb-2">
+            <div className="flex justify-center pb-1">
               <Button
                 variant="secondary"
+                size="sm"
                 onClick={handleLoadOlder}
                 disabled={loadingOlder}
-                className="px-3 py-1 text-xs"
               >
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
                 {loadingOlder ? 'Loading...' : 'Load older messages'}
               </Button>
             </div>
@@ -191,6 +231,7 @@ export function ChatPanel({ matchId = 'demo', lastChatMessage = null }) {
             </div>
           ) : messages.length === 0 ? (
             <EmptyState
+              icon={MessageSquare}
               title="No messages yet"
               description="Be the first fan to react to the live action!"
             />
@@ -200,27 +241,40 @@ export function ChatPanel({ matchId = 'demo', lastChatMessage = null }) {
               return (
                 <div
                   key={msg.id}
-                  className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                  className={`flex items-end gap-2.5 animate-fade-up ${
+                    isMine ? 'flex-row-reverse' : 'flex-row'
+                  }`}
                 >
+                  <UserAvatar
+                    name={isMine ? user?.name || 'You' : msg.username}
+                    size="sm"
+                    accent={isMine}
+                  />
                   <div
-                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm border ${
-                      isMine
-                        ? 'bg-kb-primary/20 border-kb-primary/40 text-kb-text'
-                        : 'bg-kb-card border-kb-border text-kb-text'
+                    className={`max-w-[82%] sm:max-w-[72%] space-y-1 flex flex-col ${
+                      isMine ? 'items-end' : 'items-start'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-3 text-[11px] text-kb-secondary mb-1">
-                      <span className={`font-semibold ${isMine ? 'text-kb-accent' : 'text-kb-text'}`}>
+                    <div className="flex items-center gap-2 px-1 text-[11px] text-kb-secondary">
+                      <span className={`font-semibold ${isMine ? 'text-kb-primary' : 'text-kb-text'}`}>
                         {isMine ? 'You' : msg.username}
                       </span>
-                      <time dateTime={msg.createdAt}>
+                      <time dateTime={msg.createdAt} className="tabular-nums">
                         {new Date(msg.createdAt).toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit',
                         })}
                       </time>
                     </div>
-                    <p className="break-words leading-relaxed">{msg.text}</p>
+                    <div
+                      className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words border ${
+                        isMine
+                          ? 'rounded-br-sm bg-kb-primary/15 border-kb-primary/35 text-kb-text'
+                          : 'rounded-bl-sm bg-kb-surface border-kb-border text-kb-text'
+                      }`}
+                    >
+                      {msg.text}
+                    </div>
                   </div>
                 </div>
               );
@@ -230,33 +284,36 @@ export function ChatPanel({ matchId = 'demo', lastChatMessage = null }) {
         </div>
 
         {/* Feedback Banner */}
-        {errorBanner && (
-          <div
-            role="alert"
-            className={`mx-4 mt-3 rounded-lg border px-3 py-2 text-xs ${bannerStyles[errorBanner.kind] || bannerStyles.error}`}
-          >
-            <strong className="uppercase tracking-wider mr-2">
-              {errorBanner.kind === 'ratelimit'
-                ? `Rate Limit${cooldownSeconds > 0 ? ` (${cooldownSeconds}s)` : ''}:`
-                : errorBanner.kind === 'moderation'
-                  ? 'Moderation:'
-                  : 'Error:'}
-            </strong>
-            {errorBanner.message}
-          </div>
-        )}
+        {errorBanner && (() => {
+          const cfg = bannerConfig[errorBanner.kind] || bannerConfig.error;
+          const Icon = cfg.icon;
+          return (
+            <div
+              role="alert"
+              className={`mx-4 mt-3 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${cfg.style}`}
+            >
+              <Icon className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="leading-snug">
+                <strong className="uppercase tracking-wider mr-1.5">{cfg.label}:</strong>
+                {errorBanner.message}
+              </p>
+            </div>
+          );
+        })()}
 
         {/* Composer */}
         <div className="border-t border-kb-border p-4 bg-kb-card">
           {!isAuthenticated ? (
-            <p className="text-sm text-kb-secondary text-center">
-              <Link to="/login" className="font-medium text-kb-accent hover:underline">
-                Sign in
-              </Link>{' '}
-              as a fan to join the live chat.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-kb-border bg-kb-surface/50 px-4 py-3">
+              <p className="text-sm text-kb-secondary">
+                Sign in as a fan to share live reactions with other supporters.
+              </p>
+              <Link to="/login">
+                <Button size="sm">Sign In to Chat</Button>
+              </Link>
+            </div>
           ) : user?.role !== 'fan' ? (
-            <p className="text-sm text-amber-300 text-center">
+            <p className="text-sm text-kb-gold text-center py-1">
               Only fan accounts can post in live fan chat.
             </p>
           ) : (
@@ -270,25 +327,41 @@ export function ChatPanel({ matchId = 'demo', lastChatMessage = null }) {
                     if (errorBanner) setErrorBanner(null);
                   }}
                   maxLength={MAX_CHAT_LENGTH}
-                  placeholder="Share your reaction... (e.g. Great six!)"
+                  placeholder="Share your reaction... (e.g. What a cover drive!)"
                   aria-label="Chat message"
                   disabled={sending}
-                  className="flex-1 rounded-lg border border-kb-border bg-kb-bg px-3.5 py-2 text-sm text-kb-text placeholder:text-kb-secondary/60 focus:border-kb-accent focus:outline-none"
+                  className="flex-1 min-w-0 rounded-xl border border-kb-border bg-kb-bg px-4 py-2.5 text-sm text-kb-text placeholder:text-kb-secondary/60 focus:border-kb-primary focus:outline-none focus:ring-1 focus:ring-kb-primary/40"
                 />
                 <Button
                   type="submit"
                   disabled={sending || cooldownSeconds > 0 || !text.trim()}
+                  className="shrink-0"
                 >
-                  {sending
-                    ? 'Checking...'
-                    : cooldownSeconds > 0
-                      ? `Wait ${cooldownSeconds}s`
-                      : 'Send'}
+                  {sending ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span className="hidden sm:inline">Checking...</span>
+                    </>
+                  ) : cooldownSeconds > 0 ? (
+                    <>
+                      <Clock className="h-4 w-4" aria-hidden="true" />
+                      <span>{cooldownSeconds}s</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4" aria-hidden="true" />
+                      <span className="hidden sm:inline">Send</span>
+                    </>
+                  )}
                 </Button>
               </div>
-              <div className="flex justify-between text-[11px] text-kb-secondary">
-                <span>Messages are checked by Gemini moderation before broadcast.</span>
-                <span className="tabular-nums">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-kb-secondary">
+                <span>Checked by Gemini moderation before broadcast.</span>
+                <span
+                  className={`tabular-nums ${
+                    text.length > MAX_CHAT_LENGTH - 30 ? 'text-kb-gold font-semibold' : ''
+                  }`}
+                >
                   {text.length}/{MAX_CHAT_LENGTH}
                 </span>
               </div>

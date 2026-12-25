@@ -2,7 +2,7 @@ export function Skeleton({ className = '' }) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse rounded-lg bg-kb-border/60 ${className}`}
+      className={`animate-pulse rounded-lg bg-kb-surface/90 ${className}`}
     />
   );
 }
@@ -14,24 +14,24 @@ export function ScoreboardSkeleton() {
       aria-label="Loading scoreboard"
       className="grid gap-4 lg:grid-cols-3"
     >
-      <div className="lg:col-span-2 rounded-2xl border border-kb-border bg-kb-bg/70 p-6 space-y-5">
+      <div className="lg:col-span-2 rounded-2xl border border-kb-border bg-kb-card p-6 space-y-5">
         <div className="flex items-end justify-between gap-4">
-          <div className="space-y-2">
-            <Skeleton className="h-3 w-40" />
-            <Skeleton className="h-12 w-36" />
+          <div className="space-y-2.5">
+            <Skeleton className="h-3 w-44" />
+            <Skeleton className="h-14 w-44" />
           </div>
           <div className="space-y-2">
-            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-5 w-28" />
             <Skeleton className="h-3 w-20" />
           </div>
         </div>
         <div className="grid gap-3 border-t border-kb-border pt-4 sm:grid-cols-3">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
         </div>
       </div>
-      <div className="rounded-2xl border border-kb-border bg-kb-bg/70 p-6 space-y-3">
+      <div className="rounded-2xl border border-kb-border bg-kb-card p-6 space-y-3">
         <Skeleton className="h-3 w-28" />
         <Skeleton className="h-4 w-full" />
         <Skeleton className="h-4 w-full" />

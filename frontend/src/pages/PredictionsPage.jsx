@@ -1,3 +1,4 @@
+import { Target } from 'lucide-react';
 import PredictionPanel from '../components/PredictionPanel';
 import StatusBadge from '../components/StatusBadge';
 import EmptyState from '../components/EmptyState';
@@ -8,16 +9,21 @@ export function PredictionsPage() {
   const { match, lastEvent, loading, wsStatus } = useMatchStream();
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6 animate-fade-up">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-kb-text">Next-Over Predictions</h1>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-kb-primary">
+            Fan Predictions
+          </p>
+          <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-kb-text">
+            Next-Over Predictions
+          </h1>
           <p className="mt-1 text-sm text-kb-secondary">
-            Submit predictions before the over begins. Locks and scores update live over WebSocket.
+            Pick the run bucket before the over begins. Locks and scores update live over WebSocket.
           </p>
         </div>
         <StatusBadge
-          status={wsStatus === 'live' ? 'online' : 'loading'}
+          status={wsStatus === 'live' ? 'live' : 'loading'}
           label={wsStatus === 'live' ? 'WS LIVE' : 'CONNECTING'}
         />
       </div>
@@ -26,6 +32,7 @@ export function PredictionsPage() {
         <ScoreboardSkeleton />
       ) : !match ? (
         <EmptyState
+          icon={Target}
           title="No match loaded"
           description="Predictions become available once a live match is active."
         />

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import Card from './Card';
 import Button from './Button';
 import StatusBadge from './StatusBadge';
@@ -58,21 +59,17 @@ export function InningsSummaryPanel({ matchId = 'demo', currentInnings = 1, last
     <section aria-labelledby="innings-summary-heading" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 id="innings-summary-heading" className="text-xl font-semibold text-kb-text">
-            Innings Summary &amp; Three Verified Highlights
+          <h2 id="innings-summary-heading" className="text-xl font-bold text-kb-text">
+            Innings Summary &amp; Highlights
           </h2>
           <p className="text-xs text-kb-secondary">
-            Generated from persisted MongoDB ball records via Google Gemini with deterministic fallback.
+            Three verified highlights anchored directly to persisted MongoDB ball records.
           </p>
         </div>
         {isAdmin && (
-          <Button
-            variant="secondary"
-            onClick={handleGenerate}
-            disabled={generating}
-            className="px-3 py-1.5 text-xs"
-          >
-            {generating ? 'Generating...' : `Generate Inn ${currentInnings} Summary`}
+          <Button variant="secondary" size="sm" onClick={handleGenerate} disabled={generating}>
+            <Sparkles className="h-3.5 w-3.5 text-kb-primary" aria-hidden="true" />
+            {generating ? 'Generating...' : `Generate Inn ${currentInnings}`}
           </Button>
         )}
       </div>
@@ -89,6 +86,7 @@ export function InningsSummaryPanel({ matchId = 'demo', currentInnings = 1, last
 
       {!loading && !error && summaries.length === 0 && (
         <EmptyState
+          icon={Sparkles}
           title="No innings summary yet"
           description="Summaries with three verified highlights generate automatically when an innings completes (or on demand by an admin)."
         />
@@ -97,13 +95,13 @@ export function InningsSummaryPanel({ matchId = 'demo', currentInnings = 1, last
       {!loading && summaries.length > 0 && (
         <div className="space-y-4">
           {summaries.map((sum) => (
-            <Card key={sum.id || sum.innings} className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kb-border pb-3">
+            <Card key={sum.id || sum.innings} className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kb-border pb-4">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-kb-secondary">
+                  <p className="text-xs font-semibold uppercase tracking-widest text-kb-secondary">
                     Innings {sum.innings} · {sum.battingTeam}
                   </p>
-                  <p className="text-lg font-bold text-kb-text tabular-nums">
+                  <p className="mt-0.5 font-display text-2xl font-extrabold text-kb-text tabular-nums">
                     {sum.score}/{sum.wickets}{' '}
                     <span className="text-sm font-normal text-kb-secondary">
                       ({sum.overs} ov · CRR {Number(sum.runRate || 0).toFixed(2)})
@@ -116,16 +114,16 @@ export function InningsSummaryPanel({ matchId = 'demo', currentInnings = 1, last
                 />
               </div>
 
-              <p className="text-sm text-kb-text leading-relaxed">{sum.summary}</p>
+              <p className="text-sm text-kb-text/95 leading-relaxed">{sum.summary}</p>
 
               <div className="grid gap-3 md:grid-cols-3">
                 {(sum.highlights || []).map((h, idx) => (
                   <div
                     key={`${h.category}-${idx}`}
-                    className="rounded-xl border border-kb-border bg-kb-bg/60 p-3.5 space-y-1.5"
+                    className="rounded-xl border border-kb-border bg-kb-surface/60 p-4 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] font-bold uppercase text-kb-accent">
+                      <span className="font-mono text-[10px] font-bold uppercase text-kb-gold">
                         #{idx + 1} · {h.category}
                       </span>
                       {h.oversRef && (
@@ -134,11 +132,11 @@ export function InningsSummaryPanel({ matchId = 'demo', currentInnings = 1, last
                         </span>
                       )}
                     </div>
-                    <h3 className="text-sm font-semibold text-kb-text">{h.title}</h3>
+                    <h3 className="text-sm font-bold text-kb-text">{h.title}</h3>
                     <p className="text-xs text-kb-secondary leading-relaxed">{h.detail}</p>
                     {Array.isArray(h.ballSeqs) && h.ballSeqs.length > 0 && (
-                      <p className="font-mono text-[10px] text-kb-secondary">
-                        Seq refs: {h.ballSeqs.map((s) => `#${s}`).join(', ')}
+                      <p className="font-mono text-[10px] text-kb-primary/80">
+                        Refs: {h.ballSeqs.map((s) => `#${s}`).join(', ')}
                       </p>
                     )}
                   </div>

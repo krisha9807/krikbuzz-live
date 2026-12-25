@@ -1,8 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  Database,
+  Mic,
+  MicOff,
+  Send,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import Card from './Card';
 import Button from './Button';
-import LoadingSpinner from './LoadingSpinner';
-import ErrorState from './ErrorState';
+import { UserAvatar } from './BroadcastUI';
+import { useAuth } from '../context/AuthContext';
 import { askTheMatch } from '../services/api';
 import { useVoiceInput } from '../hooks/useVoiceInput';
 
@@ -15,11 +26,12 @@ const SUGGESTED_QUESTIONS = [
 ];
 
 export function AskMatchPanel({ matchId = 'demo' }) {
+  const { user } = useAuth();
   const [question, setQuestion] = useState('');
-  const [answer, setAnswer] = useState('');
-  const [askedQuestion, setAskedQuestion] = useState('');
+  const [messages, setMessages] = useState([]); // { id, role: 'user'|'assistant'|'error', text, timestamp }
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [speakingId, setSpeakingId] = useState(null);
+  const endRef = useRef(null);
 
   const {
     isSupported: voiceSupported,
@@ -34,27 +46,55 @@ export function AskMatchPanel({ matchId = 'demo' }) {
   } = useVoiceInput({
     onTranscript: (transcript) => {
       setQuestion(transcript);
-      if (error) setError('');
     },
   });
 
+  useEffect(() => {
+    if (!speaking) setSpeakingId(null);
+  }, [speaking]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [messages.length, loading]);
+
   const submitQuestion = async (rawQuestion) => {
     const trimmed = rawQuestion.trim();
-    if (trimmed.length < 3) {
-      setError('Please enter a question of at least 3 characters.');
-      return;
-    }
+    if (trimmed.length < 3 || loading) return;
 
+    const userMsg = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      text: trimmed,
+      timestamp: new Date().toISOString(),
+    };
+
+    setMessages((prev) => [...prev, userMsg]);
+    setQuestion('');
     setLoading(true);
-    setError('');
-    setAskedQuestion(trimmed);
-    setQuestion(trimmed);
+
     try {
       const data = await askTheMatch(matchId, trimmed);
-      setAnswer(data?.answer || 'No answer available.');
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a_${Date.now()}`,
+          role: 'assistant',
+          text: data?.answer || 'No answer available from match records.',
+          timestamp: new Date().toISOString(),
+        },
+      ]);
     } catch (err) {
-      setAnswer('');
-      setError(err.message || 'Unable to answer right now.');
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `e_${Date.now()}`,
+          role: 'error',
+          text:
+            err.message ||
+            'Gemini AI is currently unavailable. Please try again shortly.',
+          timestamp: new Date().toISOString(),
+        },
+      ]);
     } finally {
       setLoading(false);
     }
@@ -65,102 +105,244 @@ export function AskMatchPanel({ matchId = 'demo' }) {
     submitQuestion(question);
   };
 
+  const handleSpeakToggle = (msg) => {
+    if (speaking && speakingId === msg.id) {
+      stopSpeaking();
+      setSpeakingId(null);
+    } else {
+      setSpeakingId(msg.id);
+      speak(msg.text);
+    }
+  };
+
   return (
     <section aria-labelledby="ask-match-heading" className="space-y-4">
-      <div>
-        <h2 id="ask-match-heading" className="text-xl font-semibold text-kb-text">
-          Ask the Match
-        </h2>
-        <p className="text-xs text-kb-secondary">
-          Database-grounded Q&amp;A powered by verified MongoDB stats and Gemini formatting.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2
+            id="ask-match-heading"
+            className="font-display text-lg font-bold text-kb-text flex items-center gap-2"
+          >
+            <Sparkles className="h-5 w-5 text-kb-primary" aria-hidden="true" />
+            Krikbuzz AI Analyst
+          </h2>
+          <p className="mt-0.5 text-xs text-kb-secondary flex items-center gap-1.5">
+            <Database className="h-3.5 w-3.5 text-kb-primary shrink-0" aria-hidden="true" />
+            Answers grounded strictly in verified MongoDB match statistics.
+          </p>
+        </div>
+        {messages.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              stopSpeaking();
+              setMessages([]);
+            }}
+          >
+            Clear Chat
+          </Button>
+        )}
       </div>
 
-      <Card className="space-y-4">
-        <form onSubmit={handleSubmit} className="flex flex-col gap-2 sm:flex-row">
-          <input
-            type="text"
-            value={question}
-            onChange={(e) => {
-              setQuestion(e.target.value);
-              if (error) setError('');
-            }}
-            maxLength={300}
-            placeholder="Ask e.g. Who is the top scorer?"
-            aria-label="Ask a question about the match"
-            disabled={loading}
-            className="flex-1 rounded-lg border border-kb-border bg-kb-bg px-3.5 py-2.5 text-sm text-kb-text placeholder:text-kb-secondary/60 focus:border-kb-accent focus:outline-none"
-          />
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={listening ? stopListening : startListening}
-            disabled={loading}
-            aria-pressed={listening}
-            aria-label={listening ? 'Stop voice input' : 'Ask using microphone'}
-            title={
-              voiceSupported
-                ? 'Voice-based Ask the Match'
-                : 'Voice input unsupported in this browser'
-            }
-          >
-            {listening ? 'Stop Mic' : 'Voice'}
-          </Button>
-          <Button type="submit" disabled={loading || question.trim().length < 3}>
-            {loading ? 'Checking stats...' : 'Ask Match'}
-          </Button>
-        </form>
+      <Card className="p-0 overflow-hidden flex flex-col">
+        {/* Conversation Area */}
+        <div className="min-h-[22rem] max-h-[30rem] overflow-y-auto p-4 sm:p-5 space-y-4 bg-kb-bg/55">
+          {messages.length === 0 && !loading ? (
+            <div className="flex flex-col items-center justify-center py-8 text-center space-y-4">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-kb-primary/35 bg-kb-primary/12 text-kb-primary">
+                <Bot className="h-7 w-7" aria-hidden="true" />
+              </div>
+              <div className="max-w-md space-y-1">
+                <h3 className="font-display text-base font-bold text-kb-text">
+                  Ask anything about the live match
+                </h3>
+                <p className="text-xs text-kb-secondary leading-relaxed">
+                  Every number is computed directly by the backend from persisted deliveries — Gemini only formats the verified facts.
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-2 max-w-xl pt-1">
+                {SUGGESTED_QUESTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => submitQuestion(q)}
+                    className="rounded-full border border-kb-border bg-kb-card px-3.5 py-1.5 text-xs font-medium text-kb-secondary hover:border-kb-primary/60 hover:text-kb-primary hover:bg-kb-primary/8 transition-colors"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
+              {messages.map((msg) => {
+                if (msg.role === 'user') {
+                  return (
+                    <div
+                      key={msg.id}
+                      className="flex items-end justify-end gap-2.5 animate-fade-up"
+                    >
+                      <div className="max-w-[82%] rounded-2xl rounded-br-sm border border-kb-primary/35 bg-kb-primary/15 px-4 py-2.5 text-sm text-kb-text leading-relaxed">
+                        {msg.text}
+                      </div>
+                      <UserAvatar name={user?.name || 'You'} size="sm" accent />
+                    </div>
+                  );
+                }
 
-        {listening && (
-          <p role="status" className="text-xs text-kb-accent animate-pulse">
-            Listening... speak your match question clearly.
-          </p>
-        )}
-        {voiceError && (
-          <p role="alert" className="text-xs text-amber-300">
-            {voiceError}
-          </p>
-        )}
+                if (msg.role === 'error') {
+                  return (
+                    <div
+                      key={msg.id}
+                      role="alert"
+                      className="flex items-start gap-2.5 animate-fade-up"
+                    >
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-kb-danger/40 bg-kb-danger/15 text-kb-danger">
+                        <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="max-w-[82%] rounded-2xl rounded-bl-sm border border-kb-danger/40 bg-kb-danger/10 px-4 py-3 text-sm text-red-200 leading-relaxed">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-kb-danger mb-1">
+                          Assistant Unavailable
+                        </p>
+                        {msg.text}
+                      </div>
+                    </div>
+                  );
+                }
 
-        <div className="flex flex-wrap gap-2">
-          {SUGGESTED_QUESTIONS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              disabled={loading}
-              onClick={() => submitQuestion(q)}
-              className="rounded-full border border-kb-border bg-kb-bg/60 px-3 py-1 text-xs text-kb-secondary hover:border-kb-accent hover:text-kb-accent transition-colors disabled:opacity-50"
-            >
-              {q}
-            </button>
-          ))}
+                const isSpeakingThis = speaking && speakingId === msg.id;
+
+                return (
+                  <div
+                    key={msg.id}
+                    className="flex items-start gap-2.5 animate-fade-up"
+                  >
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-kb-primary/40 bg-kb-primary/15 text-kb-primary">
+                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <div className="max-w-[84%] rounded-2xl rounded-bl-sm border border-kb-border bg-kb-surface px-4 py-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-kb-primary">
+                          Verified Match Fact
+                        </span>
+                        {ttsSupported && (
+                          <button
+                            type="button"
+                            onClick={() => handleSpeakToggle(msg)}
+                            className="inline-flex items-center gap-1 rounded-md border border-kb-border bg-kb-card px-2 py-0.5 text-[11px] font-medium text-kb-secondary hover:text-kb-primary hover:border-kb-primary/40 transition-colors"
+                          >
+                            {isSpeakingThis ? (
+                              <>
+                                <VolumeX className="h-3 w-3" aria-hidden="true" />
+                                Stop
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 className="h-3 w-3" aria-hidden="true" />
+                                Listen
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-sm text-kb-text leading-relaxed">{msg.text}</p>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {loading && (
+                <div className="flex items-start gap-2.5 animate-fade-up" role="status" aria-label="AI is verifying match statistics">
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-kb-primary/40 bg-kb-primary/15 text-kb-primary">
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div className="rounded-2xl rounded-bl-sm border border-kb-border bg-kb-surface px-4 py-3 flex items-center gap-2">
+                    <span className="text-xs text-kb-secondary">Verifying stats</span>
+                    <span className="inline-flex gap-1" aria-hidden="true">
+                      <span className="h-1.5 w-1.5 rounded-full bg-kb-primary animate-bounce" style={{ animationDelay: '0ms' }} />
+                      <span className="h-1.5 w-1.5 rounded-full bg-kb-primary animate-bounce" style={{ animationDelay: '150ms' }} />
+                      <span className="h-1.5 w-1.5 rounded-full bg-kb-primary animate-bounce" style={{ animationDelay: '300ms' }} />
+                    </span>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          <div ref={endRef} />
         </div>
 
-        {loading && <LoadingSpinner label="Verifying stats from MongoDB..." />}
-        {error && <ErrorState title="Question error" message={error} />}
-
-        {!loading && answer && (
-          <div className="rounded-xl border border-kb-primary/40 bg-kb-primary/10 p-4 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-kb-accent">
-                Verified Match Answer
-              </p>
-              {ttsSupported && (
-                <button
-                  type="button"
-                  onClick={() => (speaking ? stopSpeaking() : speak(answer))}
-                  className="rounded-md border border-kb-primary/40 bg-kb-card px-2.5 py-1 text-[11px] font-medium text-kb-accent hover:bg-kb-primary/20"
-                >
-                  {speaking ? 'Stop Audio' : 'Read Aloud'}
-                </button>
-              )}
-            </div>
-            {askedQuestion && (
-              <p className="text-xs text-kb-secondary">Q: {askedQuestion}</p>
-            )}
-            <p className="text-sm text-kb-text leading-relaxed">{answer}</p>
+        {/* Quick suggestions strip when chatting */}
+        {messages.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto px-4 py-2.5 border-t border-kb-border/60 bg-kb-card/80">
+            {SUGGESTED_QUESTIONS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                disabled={loading}
+                onClick={() => submitQuestion(q)}
+                className="shrink-0 rounded-full border border-kb-border bg-kb-surface/60 px-3 py-1 text-[11px] font-medium text-kb-secondary hover:border-kb-primary/60 hover:text-kb-primary transition-colors disabled:opacity-50"
+              >
+                {q}
+              </button>
+            ))}
           </div>
         )}
+
+        {/* Composer */}
+        <div className="border-t border-kb-border p-4 bg-kb-card space-y-2">
+          <form onSubmit={handleSubmit} className="flex gap-2">
+            <input
+              type="text"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              maxLength={300}
+              placeholder="Ask e.g. Who is the top scorer?"
+              aria-label="Ask a question about the match"
+              disabled={loading}
+              className="flex-1 min-w-0 rounded-xl border border-kb-border bg-kb-bg px-4 py-2.5 text-sm text-kb-text placeholder:text-kb-secondary/60 focus:border-kb-primary focus:outline-none focus:ring-1 focus:ring-kb-primary/40"
+            />
+            <Button
+              type="button"
+              variant={listening ? 'danger' : 'secondary'}
+              onClick={listening ? stopListening : startListening}
+              disabled={loading}
+              aria-pressed={listening}
+              aria-label={listening ? 'Stop voice input' : 'Ask using microphone'}
+              title={
+                voiceSupported
+                  ? 'Voice-based Ask the Match'
+                  : 'Voice input unsupported in this browser'
+              }
+              className="shrink-0 px-3"
+            >
+              {listening ? (
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+            </Button>
+            <Button
+              type="submit"
+              disabled={loading || question.trim().length < 3}
+              className="shrink-0"
+            >
+              <Send className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Ask</span>
+            </Button>
+          </form>
+
+          {listening && (
+            <p role="status" className="text-xs text-kb-primary animate-pulse">
+              Listening... speak your match question clearly.
+            </p>
+          )}
+          {voiceError && (
+            <p role="alert" className="text-xs text-kb-gold">
+              {voiceError}
+            </p>
+          )}
+        </div>
       </Card>
     </section>
   );
