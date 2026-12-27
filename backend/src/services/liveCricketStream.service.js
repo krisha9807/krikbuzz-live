@@ -96,6 +96,8 @@ class LiveCricketStreamService {
               title: `${m.home} vs ${m.away}`,
               status: 'LIVE',
               isSimulated: false,
+              provider: 'sportscore',
+              providerMatchId: m.providerId || null,
               innings: m.currentInnings || 1,
               battingTeam: m.battingTeam || 'home',
               bowlingTeam: m.bowlingTeam || 'away',

@@ -15,7 +15,10 @@ const {
   setCommentaryGenerator,
   INSUFFICIENT_DATA_MESSAGE,
 } = require('../src/services/ai/commentary.service');
-const { setAskFormatter } = require('../src/services/ai/askMatch.service');
+const {
+  setAskFormatter,
+  INSUFFICIENT_DATA_MESSAGE: ASK_UNAVAILABLE_MESSAGE,
+} = require('../src/services/ai/askMatch.service');
 
 const MOCK_MIXED_RESPONSE = {
   sport: 'cricket',
@@ -202,7 +205,7 @@ describe('Krikbuzz Live — Real Live Cricket Only', () => {
       .post('/api/matches/demo/ask')
       .send({ question: 'What is the score?' });
     expect(askEmpty.status).toBe(200);
-    expect(askEmpty.body.answer).toBe(INSUFFICIENT_DATA_MESSAGE);
+    expect(askEmpty.body.answer).toBe(ASK_UNAVAILABLE_MESSAGE);
 
     // Ask the Match with verified facts
     setAskFormatter(async () => 'India are 162/4 in 17.2 overs chasing 186.');
@@ -217,7 +220,7 @@ describe('Krikbuzz Live — Real Live Cricket Only', () => {
       .post('/api/matches/india-vs-australia/ask')
       .send({ question: 'Who will win?' });
     expect(askPredict.status).toBe(200);
-    expect(askPredict.body.answer).toBe(INSUFFICIENT_DATA_MESSAGE);
+    expect(askPredict.body.answer).toBe(ASK_UNAVAILABLE_MESSAGE);
   });
 
   test('health readiness confirms zero simulated matches and SportScore provider', async () => {

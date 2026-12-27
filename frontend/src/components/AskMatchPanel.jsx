@@ -18,20 +18,29 @@ import { askTheMatch } from '../services/api';
 import { useVoiceInput } from '../hooks/useVoiceInput';
 
 const SUGGESTED_QUESTIONS = [
-  'Who is the top scorer?',
-  'Who has the most wickets?',
+  'What is the current score?',
+  'Who is batting currently?',
+  'Who is the current bowler?',
+  'How many wickets have fallen?',
   'What is the current run rate?',
-  'How many extras have been bowled?',
-  'What happened on the last ball?',
+  'Who is the top scorer?',
+  'How many runs are required to win?',
+  'What happened in the previous over?',
+  'Show the batting performance.',
+  'Explain the current match situation.',
+  'Who has the best bowling figures?',
 ];
 
-export function AskMatchPanel({ matchId = 'demo' }) {
+export function AskMatchPanel({ matchId, matchTitle = '' }) {
   const { user } = useAuth();
   const [question, setQuestion] = useState('');
-  const [messages, setMessages] = useState([]); // { id, role: 'user'|'assistant'|'error', text, timestamp }
+  // Per-match conversation isolation — switching matches never mixes contexts!
+  const [conversations, setConversations] = useState({});
   const [loading, setLoading] = useState(false);
   const [speakingId, setSpeakingId] = useState(null);
   const endRef = useRef(null);
+
+  const messages = matchId ? conversations[matchId] || [] : [];
 
   const {
     isSupported: voiceSupported,
@@ -50,6 +59,12 @@ export function AskMatchPanel({ matchId = 'demo' }) {
   });
 
   useEffect(() => {
+    stopSpeaking();
+    setSpeakingId(null);
+    setQuestion('');
+  }, [matchId, stopSpeaking]);
+
+  useEffect(() => {
     if (!speaking) setSpeakingId(null);
   }, [speaking]);
 
@@ -57,44 +72,60 @@ export function AskMatchPanel({ matchId = 'demo' }) {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [messages.length, loading]);
 
+  const appendMessage = (targetMatchId, msg) => {
+    setConversations((prev) => ({
+      ...prev,
+      [targetMatchId]: [...(prev[targetMatchId] || []), msg],
+    }));
+  };
+
+  const clearCurrentConversation = () => {
+    stopSpeaking();
+    if (!matchId) return;
+    setConversations((prev) => ({ ...prev, [matchId]: [] }));
+  };
+
   const submitQuestion = async (rawQuestion) => {
     const trimmed = rawQuestion.trim();
-    if (trimmed.length < 3 || loading) return;
+    if (!matchId || trimmed.length < 3 || loading) return;
 
-    const userMsg = {
+    const targetMatchId = matchId;
+    appendMessage(targetMatchId, {
       id: `u_${Date.now()}`,
       role: 'user',
       text: trimmed,
       timestamp: new Date().toISOString(),
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
+    });
     setQuestion('');
     setLoading(true);
 
     try {
-      const data = await askTheMatch(matchId, trimmed);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: 'assistant',
-          text: data?.answer || 'No answer available from match records.',
-          timestamp: new Date().toISOString(),
-        },
-      ]);
+      const data = await askTheMatch(targetMatchId, trimmed);
+      const answeredMatchLabel =
+        data?.match?.home && data?.match?.away
+          ? `${data.match.home} vs ${data.match.away}`
+          : matchTitle;
+      const endedNotice =
+        data?.match && data.match.isLive === false
+          ? ` (Note: ${data.match.statusText || data.match.status || 'Match ended'})`
+          : '';
+
+      appendMessage(targetMatchId, {
+        id: `a_${Date.now()}`,
+        role: 'assistant',
+        text: `${data?.answer || 'Sorry, this information is currently unavailable from the cricket data provider.'}${endedNotice}`,
+        matchLabel: answeredMatchLabel,
+        timestamp: new Date().toISOString(),
+      });
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e_${Date.now()}`,
-          role: 'error',
-          text:
-            err.message ||
-            'Gemini AI is currently unavailable. Please try again shortly.',
-          timestamp: new Date().toISOString(),
-        },
-      ]);
+      appendMessage(targetMatchId, {
+        id: `e_${Date.now()}`,
+        role: 'error',
+        text:
+          err.message ||
+          'AI service is temporarily unavailable. Please try again shortly.',
+        timestamp: new Date().toISOString(),
+      });
     } finally {
       setLoading(false);
     }
@@ -124,22 +155,15 @@ export function AskMatchPanel({ matchId = 'demo' }) {
             className="font-display text-lg font-bold text-kb-text flex items-center gap-2"
           >
             <Sparkles className="h-5 w-5 text-kb-primary" aria-hidden="true" />
-            Krikbuzz AI Analyst
+            Discussing: <span className="text-[#10D6A0]">{matchTitle || matchId}</span>
           </h2>
           <p className="mt-0.5 text-xs text-kb-secondary flex items-center gap-1.5">
             <Database className="h-3.5 w-3.5 text-kb-primary shrink-0" aria-hidden="true" />
-            Answers grounded strictly in verified MongoDB match statistics.
+            Answers grounded strictly in verified SportScore live data for this match only.
           </p>
         </div>
         {messages.length > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              stopSpeaking();
-              setMessages([]);
-            }}
-          >
+          <Button variant="ghost" size="sm" onClick={clearCurrentConversation}>
             Clear Chat
           </Button>
         )}
@@ -149,19 +173,19 @@ export function AskMatchPanel({ matchId = 'demo' }) {
         {/* Conversation Area */}
         <div className="min-h-[22rem] max-h-[30rem] overflow-y-auto p-4 sm:p-5 space-y-4 bg-kb-bg/55">
           {messages.length === 0 && !loading ? (
-            <div className="flex flex-col items-center justify-center py-8 text-center space-y-4">
+            <div className="flex flex-col items-center justify-center py-6 text-center space-y-4">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-kb-primary/35 bg-kb-primary/12 text-kb-primary">
                 <Bot className="h-7 w-7" aria-hidden="true" />
               </div>
               <div className="max-w-md space-y-1">
                 <h3 className="font-display text-base font-bold text-kb-text">
-                  Ask anything about the live match
+                  Ask anything about {matchTitle || 'this live match'}
                 </h3>
                 <p className="text-xs text-kb-secondary leading-relaxed">
-                  Every number is computed directly by the backend from persisted deliveries — Gemini only formats the verified facts.
+                  Every stat is validated against the selected match&apos;s verified SportScore data — Gemini never invents numbers or mixes matches.
                 </p>
               </div>
-              <div className="flex flex-wrap justify-center gap-2 max-w-xl pt-1">
+              <div className="flex flex-wrap justify-center gap-2 max-w-2xl pt-1">
                 {SUGGESTED_QUESTIONS.map((q) => (
                   <button
                     key={q}
@@ -224,7 +248,7 @@ export function AskMatchPanel({ matchId = 'demo' }) {
                     <div className="max-w-[84%] rounded-2xl rounded-bl-sm border border-kb-border bg-kb-surface px-4 py-3 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-kb-primary">
-                          Verified Match Fact
+                          Verified · {msg.matchLabel || matchTitle || matchId}
                         </span>
                         {ttsSupported && (
                           <button
@@ -253,12 +277,18 @@ export function AskMatchPanel({ matchId = 'demo' }) {
               })}
 
               {loading && (
-                <div className="flex items-start gap-2.5 animate-fade-up" role="status" aria-label="AI is verifying match statistics">
+                <div
+                  className="flex items-start gap-2.5 animate-fade-up"
+                  role="status"
+                  aria-label="AI is verifying match statistics"
+                >
                   <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-kb-primary/40 bg-kb-primary/15 text-kb-primary">
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
                   </span>
                   <div className="rounded-2xl rounded-bl-sm border border-kb-border bg-kb-surface px-4 py-3 flex items-center gap-2">
-                    <span className="text-xs text-kb-secondary">Verifying stats</span>
+                    <span className="text-xs text-kb-secondary">
+                      Checking verified data for {matchTitle || matchId}
+                    </span>
                     <span className="inline-flex gap-1" aria-hidden="true">
                       <span className="h-1.5 w-1.5 rounded-full bg-kb-primary animate-bounce" style={{ animationDelay: '0ms' }} />
                       <span className="h-1.5 w-1.5 rounded-full bg-kb-primary animate-bounce" style={{ animationDelay: '150ms' }} />
@@ -297,16 +327,16 @@ export function AskMatchPanel({ matchId = 'demo' }) {
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               maxLength={300}
-              placeholder="Ask e.g. Who is the top scorer?"
-              aria-label="Ask a question about the match"
-              disabled={loading}
+              placeholder={`Ask about ${matchTitle || 'this live match'}...`}
+              aria-label="Ask a question about the selected live match"
+              disabled={loading || !matchId}
               className="flex-1 min-w-0 rounded-xl border border-kb-border bg-kb-bg px-4 py-2.5 text-sm text-kb-text placeholder:text-kb-secondary/60 focus:border-kb-primary focus:outline-none focus:ring-1 focus:ring-kb-primary/40"
             />
             <Button
               type="button"
               variant={listening ? 'danger' : 'secondary'}
               onClick={listening ? stopListening : startListening}
-              disabled={loading}
+              disabled={loading || !matchId}
               aria-pressed={listening}
               aria-label={listening ? 'Stop voice input' : 'Ask using microphone'}
               title={
@@ -324,7 +354,7 @@ export function AskMatchPanel({ matchId = 'demo' }) {
             </Button>
             <Button
               type="submit"
-              disabled={loading || question.trim().length < 3}
+              disabled={loading || !matchId || question.trim().length < 3}
               className="shrink-0"
             >
               <Send className="h-4 w-4" aria-hidden="true" />

@@ -211,6 +211,7 @@ const normalizeMatchSummary = (raw) => {
 
   return {
     slug,
+    providerId: raw.id || null,
     home: raw.home || '',
     away: raw.away || '',
     homeSlug: raw.home_slug || '',
@@ -448,6 +449,29 @@ const getCricketMatchDetails = async (rawSlug, { bypassCache = false } = {}) => 
     : Array.isArray(rawMatch.commentary)
       ? rawMatch.commentary
       : [];
+  const overByOver = Array.isArray(rawMatch.over_by_over)
+    ? rawMatch.over_by_over
+    : Array.isArray(rawMatch.overs_summary)
+      ? rawMatch.overs_summary
+      : [];
+  const fallOfWickets = Array.isArray(rawMatch.fall_of_wickets)
+    ? rawMatch.fall_of_wickets
+    : Array.isArray(rawMatch.fow)
+      ? rawMatch.fow
+      : [];
+  const currentBatters = Array.isArray(rawMatch.current_batters)
+    ? rawMatch.current_batters
+    : Array.isArray(rawMatch.current_batsmen)
+      ? rawMatch.current_batsmen
+      : Array.isArray(rawMatch.cricket?.batters)
+        ? rawMatch.cricket.batters
+        : [];
+  const currentBowler = rawMatch.current_bowler || rawMatch.cricket?.bowler || null;
+  const partnership =
+    rawMatch.partnership ||
+    rawMatch.current_partnership ||
+    rawMatch.cricket?.partnership ||
+    null;
 
   return {
     ...buildAttributionMeta(result),
@@ -460,6 +484,11 @@ const getCricketMatchDetails = async (rawSlug, { bypassCache = false } = {}) => 
       venueCity: rawMatch.venue_city || '',
       cricket: rawMatch.cricket || null,
       scorecard,
+      partnership: partnership || null,
+      fallOfWickets,
+      overByOver,
+      currentBatters,
+      currentBowler,
       // Explicitly never fabricate ball-by-ball updates
       ballByBallAvailable: ballByBall.length > 0,
       ballByBall,

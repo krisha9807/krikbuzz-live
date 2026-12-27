@@ -11,7 +11,11 @@ const askMatch = asyncHandler(async (req, res) => {
   }
 
   const result = await askTheMatch(req.params.id, validation.question);
-  res.status(200).json({ answer: result.answer });
+  res.status(200).json({
+    answer: result.answer,
+    match: result.match || null,
+    unavailable: Boolean(result.unavailable),
+  });
 });
 
 module.exports = {

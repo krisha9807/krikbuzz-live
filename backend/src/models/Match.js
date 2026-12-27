@@ -119,6 +119,17 @@ const matchSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    provider: {
+      type: String,
+      default: 'sportscore',
+      trim: true,
+    },
+    providerMatchId: {
+      type: String,
+      default: null,
+      trim: true,
+      index: true,
+    },
     // Cross-process simulator lease fields
     simulatorOwnerId: {
       type: String,
