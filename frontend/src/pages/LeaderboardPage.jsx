@@ -14,7 +14,7 @@ import { fetchLeaderboardApi } from '../services/api';
 
 export function LeaderboardPage() {
   const { user } = useAuth();
-  const { matches, selectedSlug, lastEvent, wsStatus } = useMatchStream();
+  const { matches, selectedSlug, setSelectedSlug, lastEvent, wsStatus } = useMatchStream();
   const [scope, setScope] = useState('global'); // 'global' | <matchSlug>
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -76,7 +76,13 @@ export function LeaderboardPage() {
           <select
             aria-label="Leaderboard scope"
             value={scope}
-            onChange={(e) => setScope(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setScope(value);
+              if (value !== 'global') {
+                setSelectedSlug(value);
+              }
+            }}
             className="rounded-xl border border-kb-border bg-kb-card px-3 py-1.5 text-xs text-kb-text focus:border-kb-primary focus:outline-none"
           >
             <option value="global">All Live Matches (Global)</option>
@@ -143,7 +149,16 @@ export function LeaderboardPage() {
             <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
             {pendingCount} active prediction{pendingCount === 1 ? '' : 's'} awaiting verified SportScore settlement. Points are awarded automatically once the innings or over completes.
           </span>
-          <Link to="/predictions" className="font-semibold underline hover:opacity-80">
+          <Link
+            to={
+              scope !== 'global'
+                ? `/predictions?match=${encodeURIComponent(scope)}`
+                : selectedSlug
+                  ? `/predictions?match=${encodeURIComponent(selectedSlug)}`
+                  : '/predictions'
+            }
+            className="font-semibold underline hover:opacity-80"
+          >
             View Predictions
           </Link>
         </div>
@@ -169,7 +184,15 @@ export function LeaderboardPage() {
           title="No rankings yet. Make your first prediction and earn points!"
           description="Points appear automatically here once your predictions are verified and settled from real live cricket results."
           action={
-            <Link to="/predictions">
+            <Link
+              to={
+                scope !== 'global'
+                  ? `/predictions?match=${encodeURIComponent(scope)}`
+                  : selectedSlug
+                    ? `/predictions?match=${encodeURIComponent(selectedSlug)}`
+                    : '/predictions'
+              }
+            >
               <Button size="sm">
                 <Target className="h-4 w-4" aria-hidden="true" />
                 Make a Prediction

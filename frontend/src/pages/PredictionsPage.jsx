@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -111,8 +111,17 @@ export function PredictionsPage() {
     wsStatus,
   } = useMatchStream();
 
-  const activeSlug = selectedSlug || matches[0]?.slug || '';
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryMatch = searchParams.get('match') || '';
+
+  const activeSlug = queryMatch || selectedSlug || matches[0]?.slug || '';
   const activeMatch = matches.find((m) => m.slug === activeSlug) || null;
+
+  useEffect(() => {
+    if (queryMatch && queryMatch !== selectedSlug) {
+      setSelectedSlug(queryMatch);
+    }
+  }, [queryMatch, selectedSlug, setSelectedSlug]);
 
   const [windowData, setWindowData] = useState(null);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
@@ -309,7 +318,10 @@ export function PredictionsPage() {
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                onClick={() => setSelectedSlug(m.slug)}
+                onClick={() => {
+                  setSelectedSlug(m.slug);
+                  setSearchParams({ match: m.slug }, { replace: true });
+                }}
                 className={`text-left rounded-2xl border p-4 transition-all ${
                   selected
                     ? 'border-kb-primary bg-kb-primary/10 shadow-soft'
