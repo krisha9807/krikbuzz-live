@@ -1,5 +1,4 @@
 const mongoose = require('mongoose');
-const PREDICTION_BUCKETS = ['0-5', '6-10', '11+'];
 
 const predictionSchema = new mongoose.Schema(
   {
@@ -9,21 +8,45 @@ const predictionSchema = new mongoose.Schema(
       trim: true,
       index: true,
     },
-    cycleNumber: {
-      type: Number,
-      default: 1,
-      min: 1,
+    matchTitle: {
+      type: String,
+      default: '',
+    },
+    roundId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'PredictionRound',
+      default: null,
+    },
+    roundKey: {
+      type: String,
+      required: true,
+      trim: true,
+      index: true,
+    },
+    type: {
+      type: String,
+      required: true,
+      enum: [
+        'next_over_runs',
+        'innings_total_runs',
+        'innings_total_wickets',
+        'next_wicket_method',
+      ],
     },
     innings: {
       type: Number,
       required: true,
-      enum: [1, 2],
+      min: 1,
+      max: 4,
+    },
+    teamId: {
+      type: String,
+      default: null,
+      trim: true,
     },
     over: {
       type: Number,
-      required: true,
-      min: 1,
-      max: 50,
+      default: null,
     },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -31,32 +54,36 @@ const predictionSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    bucket: {
+    username: {
+      type: String,
+      default: 'Fan',
+      trim: true,
+    },
+    option: {
       type: String,
       required: true,
-      enum: PREDICTION_BUCKETS,
+      trim: true,
     },
     status: {
       type: String,
-      enum: ['pending', 'locked', 'scored'],
+      enum: ['pending', 'locked', 'settled'],
       default: 'pending',
     },
-    actualRuns: {
+    actualValue: {
       type: Number,
       default: null,
     },
-    actualBucket: {
+    winningOption: {
       type: String,
-      enum: [...PREDICTION_BUCKETS, null],
-      default: null,
-    },
-    pointsAwarded: {
-      type: Number,
       default: null,
     },
     outcome: {
       type: String,
       enum: ['exact', 'adjacent', 'miss', null],
+      default: null,
+    },
+    pointsAwarded: {
+      type: Number,
       default: null,
     },
     lockedAt: {
@@ -81,13 +108,10 @@ const predictionSchema = new mongoose.Schema(
   }
 );
 
-// Guarantees strictly ONE prediction per fan per match cycle, innings, and over.
-predictionSchema.index(
-  { matchId: 1, cycleNumber: 1, innings: 1, over: 1, userId: 1 },
-  { unique: true }
-);
-
-predictionSchema.index({ matchId: 1, cycleNumber: 1, innings: 1, over: 1, status: 1 });
+// Guarantees strictly ONE prediction per user per match & round (updates allowed only before lock).
+predictionSchema.index({ matchId: 1, roundKey: 1, userId: 1 }, { unique: true });
+predictionSchema.index({ matchId: 1, roundKey: 1, option: 1 });
+predictionSchema.index({ userId: 1, status: 1 });
 
 const Prediction =
   mongoose.models.Prediction || mongoose.model('Prediction', predictionSchema);

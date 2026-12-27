@@ -55,6 +55,7 @@ export function MatchStreamProvider({ children }) {
   const [healthStatus, setHealthStatus] = useState('loading');
   const [wsStatus, setWsStatus] = useState('connecting');
   const [lastSeq, setLastSeq] = useState(0);
+  const [lastEvent, setLastEvent] = useState(null);
   const [lastChatMessage, setLastChatMessage] = useState(null);
   const [fetchedAt, setFetchedAt] = useState(null);
   const [attribution, setAttribution] = useState('Powered by SportScore');
@@ -210,6 +211,23 @@ export function MatchStreamProvider({ children }) {
           return;
         }
 
+        if (
+          msg.type === 'prediction_participation_updated' ||
+          msg.type === 'prediction_locked' ||
+          msg.type === 'prediction_settled' ||
+          msg.type === 'leaderboard_updated'
+        ) {
+          setLastEvent({ ...msg, receivedAt: Date.now() });
+          if (msg.type === 'prediction_settled') {
+            pushToastRef.current({
+              tone: 'success',
+              title: 'Prediction Settled',
+              message: `Verified result: ${msg.winningOption} (${msg.verifiedValue}). Points & leaderboard updated!`,
+            });
+          }
+          return;
+        }
+
         if (msg.type === 'provider_error') {
           setWarning(msg.message || 'Live cricket data temporarily unavailable.');
         }
@@ -257,6 +275,7 @@ export function MatchStreamProvider({ children }) {
       healthStatus,
       wsStatus,
       lastSeq,
+      lastEvent,
       lastChatMessage,
       fetchedAt,
       attribution,
@@ -275,6 +294,7 @@ export function MatchStreamProvider({ children }) {
       healthStatus,
       wsStatus,
       lastSeq,
+      lastEvent,
       lastChatMessage,
       fetchedAt,
       attribution,

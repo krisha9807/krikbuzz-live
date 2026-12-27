@@ -157,6 +157,16 @@ class LiveCricketStreamService {
         this.lastLivePayload = result;
       }
 
+      // Sync prediction round locks & verified settlements from real SportScore snapshots
+      try {
+        const predictionService = require('./prediction.service');
+        for (const m of result.matches) {
+          await predictionService.syncAndSettleMatchRounds(m);
+        }
+      } catch (_err) {
+        // Non-fatal; live score streaming continues unaffected
+      }
+
       const activeSlugs = new Set(result.matches.map((m) => m.slug.toLowerCase()));
       for (const slug of Array.from(this.matchStates.keys())) {
         if (

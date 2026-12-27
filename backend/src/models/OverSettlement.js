@@ -1,9 +1,8 @@
 const mongoose = require('mongoose');
-const PREDICTION_BUCKETS = ['0-5', '6-10', '11+'];
 
 /**
- * Unique settlement ledger guaranteeing each over can be settled at most once,
- * even under retries or concurrent execution.
+ * Unique idempotent settlement ledger guaranteeing each prediction round
+ * can be settled and award points AT MOST ONCE even under concurrent requests.
  */
 const overSettlementSchema = new mongoose.Schema(
   {
@@ -12,36 +11,22 @@ const overSettlementSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
-    cycleNumber: {
-      type: Number,
-      default: 1,
-      min: 1,
-    },
-    innings: {
-      type: Number,
-      required: true,
-      enum: [1, 2],
-    },
-    over: {
-      type: Number,
-      required: true,
-      min: 1,
-      max: 50,
-    },
-    actualRuns: {
-      type: Number,
-      required: true,
-      min: 0,
-    },
-    actualBucket: {
+    roundKey: {
       type: String,
       required: true,
-      enum: PREDICTION_BUCKETS,
+      trim: true,
     },
-    ballCount: {
+    type: {
+      type: String,
+      required: true,
+    },
+    verifiedValue: {
       type: Number,
       required: true,
-      min: 0,
+    },
+    winningOption: {
+      type: String,
+      required: true,
     },
     predictionsScored: {
       type: Number,
@@ -52,13 +37,13 @@ const overSettlementSchema = new mongoose.Schema(
       default: Date.now,
     },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    collection: 'settlement_ledger',
+  }
 );
 
-overSettlementSchema.index(
-  { matchId: 1, cycleNumber: 1, innings: 1, over: 1 },
-  { unique: true }
-);
+overSettlementSchema.index({ matchId: 1, roundKey: 1 }, { unique: true });
 
 const OverSettlement =
   mongoose.models.OverSettlement ||

@@ -3,6 +3,7 @@ const ChatMessage = require('../models/ChatMessage');
 const ApiError = require('../utils/ApiError');
 const { moderateChatMessage } = require('./moderation.service');
 const sportScoreService = require('./sportscore.service');
+const liveCricketStream = require('./liveCricketStream.service');
 
 const toPublicMessage = (doc) => ({
   id: String(doc._id || doc.id),
@@ -16,6 +17,14 @@ const toPublicMessage = (doc) => ({
 const ensureRealMatchExists = async (matchId) => {
   if (!matchId || matchId === 'demo') {
     throw new ApiError(404, 'NOT_FOUND', 'No live cricket match selected.');
+  }
+  // Fast path: check already-cached live match stream before making an extra upstream HTTP call
+  const snapshot = liveCricketStream.getLatestSnapshot('live');
+  if (
+    Array.isArray(snapshot?.matches) &&
+    snapshot.matches.some((m) => m.slug === matchId && m.isLive)
+  ) {
+    return;
   }
   const detail = await sportScoreService.getCricketMatchDetails(matchId);
   if (!detail?.match || !detail.match.isLive) {

@@ -74,8 +74,8 @@ const QUICK_LINKS = [
   { to: '/commentary', title: 'AI Commentary', desc: 'Gemini insights strictly grounded in real API data.', icon: Mic, accent: 'text-sky-400 bg-sky-400/12 border-sky-400/25' },
   { to: '/chat', title: 'Fan Chat Room', desc: 'AI-moderated real-time match discussion.', icon: MessageSquare, accent: 'text-kb-primary bg-kb-primary/12 border-kb-primary/25' },
   { to: '/ask', title: 'Ask the Match AI', desc: 'Verified Q&A backed strictly by live provider data.', icon: Sparkles, accent: 'text-kb-gold bg-kb-gold/12 border-kb-gold/25' },
-  { to: '/predictions', title: 'Predictions', desc: 'Paused until a ball-by-ball provider is configured.', icon: Target, accent: 'text-kb-primary bg-kb-primary/12 border-kb-primary/25' },
-  { to: '/leaderboard', title: 'Leaderboard', desc: 'Paused to prevent fake or simulated points.', icon: Trophy, accent: 'text-kb-gold bg-kb-gold/12 border-kb-gold/25' },
+  { to: '/predictions', title: 'Live Predictions', desc: 'Predict runs & wickets live with real-time polls.', icon: Target, accent: 'text-kb-primary bg-kb-primary/12 border-kb-primary/25' },
+  { to: '/leaderboard', title: 'Leaderboard', desc: 'Live rankings from verified settled predictions.', icon: Trophy, accent: 'text-kb-gold bg-kb-gold/12 border-kb-gold/25' },
 ];
 
 export function HomePage() {

@@ -95,7 +95,7 @@ const getAdminOverview = async () => {
       model: geminiCfg.model,
       timeoutMs: geminiCfg.timeoutMs,
     },
-    predictionsEnabled: false,
+    predictionsEnabled: true,
     recentErrors: getRecentErrors(20),
     checkedAt: new Date().toISOString(),
   };

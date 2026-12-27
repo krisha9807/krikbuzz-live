@@ -1,32 +1,47 @@
-const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
+const predictionService = require('../services/prediction.service');
+const { extractBearerToken } = require('../middleware/auth');
+const { verifyToken } = require('../utils/jwt');
+const User = require('../models/User');
 
-const DISABLED_MESSAGE =
-  'Predictions are disabled because simulated matches were removed and the real cricket API does not provide live ball-by-ball over settlement events. No fake prediction results or points are generated.';
+const resolveOptionalUserId = async (req) => {
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) return null;
+  try {
+    const payload = verifyToken(token);
+    const user = await User.findById(payload.sub).select('_id').lean();
+    return user ? user._id : null;
+  } catch (_err) {
+    return null;
+  }
+};
 
-const createPrediction = asyncHandler(async () => {
-  throw new ApiError(503, 'PREDICTIONS_DISABLED', DISABLED_MESSAGE);
+const createPrediction = asyncHandler(async (req, res) => {
+  const result = await predictionService.submitPrediction({
+    matchId: req.params.id,
+    user: req.user,
+    roundKey: req.body?.roundKey,
+    option: req.body?.option,
+  });
+
+  res.status(201).json(result);
 });
 
 const getPredictionWindow = asyncHandler(async (req, res) => {
-  res.status(200).json({
-    matchId: req.params.id,
-    enabled: false,
-    status: 'disabled',
-    reason: DISABLED_MESSAGE,
-    window: null,
-    userPrediction: null,
-  });
+  const userId = await resolveOptionalUserId(req);
+  const windowData = await predictionService.getPredictionWindow(
+    req.params.id,
+    userId
+  );
+  res.status(200).json(windowData);
 });
 
 const getMyPredictions = asyncHandler(async (req, res) => {
-  res.status(200).json({
-    matchId: req.params.id,
-    enabled: false,
-    reason: DISABLED_MESSAGE,
-    predictions: [],
-    totalPoints: 0,
-  });
+  const result = await predictionService.getUserMatchPredictions(
+    req.params.id,
+    req.user.id
+  );
+  res.status(200).json(result);
 });
 
 module.exports = {

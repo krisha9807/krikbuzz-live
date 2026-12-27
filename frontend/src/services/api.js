@@ -76,7 +76,9 @@ export const fetchLiveCricketMatchDetail = async (slug) => {
 
 export const generateLiveCommentary = async (slug) => {
   const { data } = await api.post(
-    `/cricket/matches/${encodeURIComponent(slug)}/commentary`
+    `/cricket/matches/${encodeURIComponent(slug)}/commentary`,
+    {},
+    { timeout: 30000 }
   );
   return data;
 };
@@ -91,16 +93,20 @@ export const fetchChatMessages = async (matchId, { limit = 20, before } = {}) =>
 };
 
 export const sendChatMessage = async (matchId, text) => {
-  const { data } = await api.post(`/matches/${encodeURIComponent(matchId)}/chat`, {
-    text,
-  });
+  const { data } = await api.post(
+    `/matches/${encodeURIComponent(matchId)}/chat`,
+    { text },
+    { timeout: 30000 }
+  );
   return data;
 };
 
 export const askTheMatch = async (matchId, question) => {
-  const { data } = await api.post(`/matches/${encodeURIComponent(matchId)}/ask`, {
-    question,
-  });
+  const { data } = await api.post(
+    `/matches/${encodeURIComponent(matchId)}/ask`,
+    { question },
+    { timeout: 30000 }
+  );
   return data;
 };
 
@@ -111,6 +117,35 @@ export const fetchAdminOverview = async () => {
 
 export const fetchAdminUsers = async () => {
   const { data } = await api.get('/admin/users');
+  return data;
+};
+
+export const fetchPredictionWindow = async (matchId) => {
+  const { data } = await api.get(
+    `/matches/${encodeURIComponent(matchId)}/predictions/window`
+  );
+  return data;
+};
+
+export const submitPredictionApi = async (matchId, { roundKey, option }) => {
+  const { data } = await api.post(
+    `/matches/${encodeURIComponent(matchId)}/predictions`,
+    { roundKey, option }
+  );
+  return data;
+};
+
+export const fetchMyPredictionsApi = async (matchId = 'all') => {
+  const { data } = await api.get(
+    `/matches/${encodeURIComponent(matchId)}/predictions/me`
+  );
+  return data;
+};
+
+export const fetchLeaderboardApi = async (matchId = 'global') => {
+  const { data } = await api.get(
+    `/matches/${encodeURIComponent(matchId)}/leaderboard`
+  );
   return data;
 };
 

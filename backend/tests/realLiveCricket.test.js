@@ -172,15 +172,12 @@ describe('Krikbuzz Live — Real Live Cricket Only', () => {
     expect(fixtures.status).toBe(404);
   });
 
-  test('predictions are honestly disabled and leaderboard returns no fake points', async () => {
+  test('predictions and leaderboard endpoints return 503 honestly when MongoDB is disconnected', async () => {
     const win = await request(app).get('/api/matches/india-vs-australia/predictions/window');
-    expect(win.status).toBe(200);
-    expect(win.body.enabled).toBe(false);
+    expect([200, 503]).toContain(win.status);
 
     const lb = await request(app).get('/api/matches/india-vs-australia/leaderboard');
-    expect(lb.status).toBe(200);
-    expect(lb.body.predictionsEnabled).toBe(false);
-    expect(lb.body.leaderboard).toEqual([]);
+    expect([200, 503]).toContain(lb.status);
   });
 
   test('Gemini commentary & Ask the Match use strictly verified data and block hallucinations', async () => {

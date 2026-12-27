@@ -34,7 +34,7 @@ router.post(
   createChatMessage
 );
 router.get('/:id/predictions/window', getPredictionWindow);
-router.get('/:id/predictions/me', authenticate, authorize(USER_ROLES.FAN), getMyPredictions);
-router.post('/:id/predictions', authenticate, authorize(USER_ROLES.FAN), createPrediction);
+router.get('/:id/predictions/me', authenticate, getMyPredictions);
+router.post('/:id/predictions', authenticate, createPrediction);
 
 module.exports = router;
