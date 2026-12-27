@@ -152,4 +152,18 @@ export const generateInningsSummaryApi = async (matchId, innings) => {
   return data;
 };
 
+export const fetchRealCricketMatches = async ({ date } = {}) => {
+  const params = {};
+  if (date) params.date = date;
+  const { data } = await api.get('/cricket/matches', { params });
+  return data;
+};
+
+export const fetchRealCricketMatchDetail = async (slug) => {
+  const { data } = await api.get(
+    `/cricket/matches/${encodeURIComponent(slug)}`
+  );
+  return data;
+};
+
 export default api;

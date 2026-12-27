@@ -32,6 +32,14 @@ const env = {
     Number.parseInt(process.env.CHAT_RATE_LIMIT_WINDOW_MS, 10) || 10000,
   redisEnabled: process.env.REDIS_ENABLED === 'true',
   redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
+  sportScoreBaseUrl: (
+    process.env.SPORTSCORE_BASE_URL || 'https://sportscore.com/api/v1'
+  ).replace(/\/+$/, ''),
+  sportScoreUserAgent: process.env.SPORTSCORE_USER_AGENT || 'KrikbuzzLive/1.0',
+  sportScoreCacheTtlMs:
+    Number.parseInt(process.env.SPORTSCORE_CACHE_TTL_MS, 10) || 60000,
+  sportScoreTimeoutMs:
+    Number.parseInt(process.env.SPORTSCORE_TIMEOUT_MS, 10) || 10000,
 };
 
 const assertJwtConfig = () => {

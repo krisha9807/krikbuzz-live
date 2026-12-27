@@ -16,6 +16,7 @@ import ErrorState from '../components/ErrorState';
 import EmptyState from '../components/EmptyState';
 import { ScoreboardSkeleton } from '../components/Skeleton';
 import { BallBadge, TeamCrest } from '../components/BroadcastUI';
+import RealCricketMatchesSection from '../components/RealCricketMatchesSection';
 import { useMatchStream } from '../context/MatchStreamContext';
 
 const QUICK_LINKS = [
@@ -173,6 +174,9 @@ export function HomePage() {
           </div>
         )}
       </section>
+
+      {/* Real Cricket Matches & Scores (SportScore API) */}
+      <RealCricketMatchesSection />
 
       {/* Quick Navigation Grid */}
       <section aria-labelledby="explore-heading" className="space-y-4">
