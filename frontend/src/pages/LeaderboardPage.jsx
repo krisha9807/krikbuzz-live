@@ -1,10 +1,8 @@
-import LeaderboardPanel from '../components/LeaderboardPanel';
+import { Trophy } from 'lucide-react';
+import Card from '../components/Card';
 import StatusBadge from '../components/StatusBadge';
-import { useMatchStream } from '../context/MatchStreamContext';
 
 export function LeaderboardPage() {
-  const { match, lastEvent, wsStatus } = useMatchStream();
-
   return (
     <div className="space-y-6 animate-fade-up">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -15,17 +13,21 @@ export function LeaderboardPage() {
           <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-kb-text">
             Match Leaderboard
           </h1>
-          <p className="mt-1 text-sm text-kb-secondary">
-            Database-backed standings updated automatically over WebSocket after each completed over.
-          </p>
         </div>
-        <StatusBadge
-          status={wsStatus === 'live' ? 'live' : 'loading'}
-          label={wsStatus === 'live' ? 'WS LIVE' : 'CONNECTING'}
-        />
+        <StatusBadge status="planned" label="PAUSED" />
       </div>
 
-      <LeaderboardPanel matchId={match?.matchId || 'demo'} lastEvent={lastEvent} />
+      <Card className="p-8 text-center space-y-3">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-kb-border bg-kb-surface text-kb-secondary">
+          <Trophy className="h-6 w-6" aria-hidden="true" />
+        </div>
+        <h2 className="font-display text-lg font-bold text-kb-text">
+          Leaderboard Scoring Paused
+        </h2>
+        <p className="mx-auto max-w-xl text-sm text-kb-secondary leading-relaxed">
+          Leaderboard points depend on verified ball-by-ball over settlements. Since the demo simulator was removed, no fake leaderboard points or rankings are generated.
+        </p>
+      </Card>
     </div>
   );
 }

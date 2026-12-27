@@ -1,229 +1,214 @@
-const Ball = require('../../models/Ball');
-const { generateContent, logGeminiError } = require('./gemini.client');
+const ApiError = require('../../utils/ApiError');
+const { generateContent, getGeminiConfig, logGeminiError } = require('./gemini.client');
 
-const MAX_COMMENTARY_ATTEMPTS = 3;
-const RETRY_BASE_DELAY_MS = 250;
+const INSUFFICIENT_DATA_MESSAGE = 'Not enough verified match data available.';
 
-const COMMENTARY_SYSTEM_INSTRUCTION = `You are a concise live cricket commentator.
-Write EXACTLY ONE energetic broadcast commentary sentence (max 24 words) describing ONLY the persisted ball facts provided inside <BALL_DATA>...</BALL_DATA>.
+const COMMENTARY_SYSTEM_INSTRUCTION = `You are a concise, factual live cricket commentator.
+Write 1 to 2 crisp broadcast sentences describing ONLY the verified live cricket match data inside <LIVE_MATCH_DATA>...</LIVE_MATCH_DATA>.
 Strict rules:
-- Use ONLY the provided player names, runs, extras, wicket type, overs, and score.
-- Copy player names VERBATIM exactly as given (keep initials like "A. Patel" or "M. Wade"; NEVER expand or guess full first names).
-- Do NOT invent shot names, speeds, stadium details, crowd size, or future predictions unless directly implied by the score/wicket/extra.
-- Return plain text only (no quotes, no JSON, no markdown).`;
+- Use ONLY team names, player names, scores, wickets, overs, run rates, targets, and ball-by-ball events explicitly present in <LIVE_MATCH_DATA>.
+- Copy player and team names verbatim.
+- NEVER invent scores, wickets, boundaries, shot names, player statistics, partnerships, or match events.
+- If data is insufficient, respond exactly: Not enough verified match data available.
+- Return plain text only (no markdown, no JSON, no quotes).`;
 
 let customCommentaryGenerator = null;
-let commentaryBroadcaster = null;
-let retryDelayMs = RETRY_BASE_DELAY_MS;
 
 const setCommentaryGenerator = (fn) => {
   customCommentaryGenerator = typeof fn === 'function' ? fn : null;
 };
 
-const setCommentaryBroadcaster = (fn) => {
-  commentaryBroadcaster = typeof fn === 'function' ? fn : null;
-};
-
-const setCommentaryRetryDelay = (ms) => {
-  retryDelayMs = Math.max(0, Number(ms) || 0);
-};
-
-/**
- * Deterministic fallback commentary generated strictly from persisted Ball fields.
- */
-const buildFallbackCommentary = (ball) => {
-  const overPrefix = `${ball.oversDisplay}: ${ball.bowler} to ${ball.batter}`;
-  const scoreSuffix = `Score is ${ball.scoreAfter?.currentScore ?? 0}/${ball.scoreAfter?.wickets ?? 0}.`;
-
-  if (ball.wicket) {
-    return `${overPrefix} — WICKET (${ball.wicketType || 'out'})! ${scoreSuffix}`;
-  }
-  if (ball.extraType === 'wide') {
-    return `${overPrefix} — wide ball, ${ball.extraRuns} extra run${ball.extraRuns === 1 ? '' : 's'}. ${scoreSuffix}`;
-  }
-  if (ball.extraType === 'no_ball') {
-    return `${overPrefix} — no-ball, ${ball.totalRuns} total run${ball.totalRuns === 1 ? '' : 's'} added. ${scoreSuffix}`;
-  }
-  if (ball.extraType === 'bye' || ball.extraType === 'leg_bye') {
-    return `${overPrefix} — ${ball.totalRuns} ${ball.extraType.replace('_', '-')} run${ball.totalRuns === 1 ? '' : 's'}. ${scoreSuffix}`;
-  }
-  if (ball.batterRuns === 6) {
-    return `${overPrefix} — SIX! ${scoreSuffix}`;
-  }
-  if (ball.batterRuns === 4) {
-    return `${overPrefix} — FOUR! ${scoreSuffix}`;
-  }
-  if (ball.batterRuns === 0) {
-    return `${overPrefix} — dot ball. ${scoreSuffix}`;
-  }
-  return `${overPrefix} — ${ball.batterRuns} run${ball.batterRuns === 1 ? '' : 's'} taken. ${scoreSuffix}`;
-};
-
-const validateCommentaryText = (text) => {
-  if (typeof text !== 'string') return null;
-  const singleLine = text.replace(/\s+/g, ' ').replace(/^["']|["']$/g, '').trim();
-  if (singleLine.length < 6 || singleLine.length > 260) return null;
-  return singleLine;
-};
-
-const callGeminiCommentary = async (ball) => {
-  const facts = {
-    innings: ball.innings,
-    overs: ball.oversDisplay,
-    batter: ball.batter,
-    bowler: ball.bowler,
-    batterRuns: ball.batterRuns,
-    extraType: ball.extraType,
-    extraRuns: ball.extraRuns,
-    totalRuns: ball.totalRuns,
-    wicket: ball.wicket,
-    wicketType: ball.wicketType,
-    scoreAfter: ball.scoreAfter,
-  };
-
-  const raw = await generateContent({
-    systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
-    userPrompt: `<BALL_DATA>\n${JSON.stringify(facts)}\n</BALL_DATA>`,
-    temperature: 0.3,
-    maxOutputTokens: 70,
-    responseMimeType: 'text/plain',
-  });
-
-  const validated = validateCommentaryText(raw);
-  if (!validated) {
-    throw new Error('Gemini commentary failed length/format validation.');
-  }
-  return validated;
-};
-
-/**
- * Generate and persist exactly one commentary line for a ball document.
- * - Uses atomic CAS on commentaryStatus so duplicate workers NEVER process the same ball.
- * - Retries transient failures up to MAX_COMMENTARY_ATTEMPTS.
- * - Falls back cleanly to deterministic ball-fact commentary if AI is unavailable.
- */
-const processBallCommentary = async (ballId) => {
-  // Atomic claim prevents duplicate processing across concurrent calls/workers.
-  const claimed = await Ball.findOneAndUpdate(
-    {
-      _id: ballId,
-      commentaryStatus: { $in: ['pending', 'failed'] },
-      commentaryAttempts: { $lt: MAX_COMMENTARY_ATTEMPTS },
-    },
-    {
-      $set: { commentaryStatus: 'processing' },
-      $inc: { commentaryAttempts: 1 },
-    },
-    { new: true }
-  );
-
-  if (!claimed) {
-    return { skipped: true, reason: 'already_claimed_or_completed' };
-  }
-
-  let commentaryText = null;
-  let finalStatus = 'ready';
-  let lastError = null;
-  let attemptsMade = claimed.commentaryAttempts;
-
-  const generateFn = customCommentaryGenerator || callGeminiCommentary;
-
-  while (attemptsMade <= MAX_COMMENTARY_ATTEMPTS) {
-    try {
-      const candidate = await generateFn(claimed);
-      const validated = validateCommentaryText(candidate);
-      if (!validated) {
-        throw new Error('Invalid commentary text.');
-      }
-      commentaryText = validated;
-      finalStatus = 'ready';
-      lastError = null;
-      break;
-    } catch (err) {
-      lastError = err?.code || err?.message || 'AI_ERROR';
-      logGeminiError('COMMENTARY', err);
-
-      const shouldRetry =
-        err?.retryable !== false && attemptsMade < MAX_COMMENTARY_ATTEMPTS;
-
-      if (!shouldRetry) {
-        break;
-      }
-
-      if (retryDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attemptsMade));
-      }
-
-      attemptsMade += 1;
-      await Ball.updateOne(
-        { _id: claimed._id },
-        { $set: { commentaryAttempts: attemptsMade, commentaryError: String(lastError).slice(0, 120) } }
-      );
+const collectAllowedNumbers = (value, out = new Set()) => {
+  if (value === null || value === undefined) return out;
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    out.add(String(value));
+    out.add(String(Math.round(value)));
+    if (Number.isInteger(value) && value >= 0 && value <= 999) {
+      out.add(value.toFixed(0));
     }
+    return out;
   }
-
-  if (!commentaryText) {
-    commentaryText = buildFallbackCommentary(claimed);
-    finalStatus = 'fallback';
-  }
-
-  const updated = await Ball.findByIdAndUpdate(
-    claimed._id,
-    {
-      $set: {
-        commentary: commentaryText,
-        commentaryStatus: finalStatus,
-        commentaryError: lastError ? String(lastError).slice(0, 120) : null,
-        commentaryUpdatedAt: new Date(),
-      },
-    },
-    { new: true }
-  );
-
-  if (updated && commentaryBroadcaster) {
-    try {
-      commentaryBroadcaster(updated.matchId, {
-        type: 'commentary_updated',
-        ballId: String(updated._id),
-        seq: updated.seq,
-        commentary: updated.commentary,
-        commentaryStatus: updated.commentaryStatus,
-      });
-    } catch (err) {
-      console.error(`[AI:COMMENTARY] Broadcast error: ${err.message}`);
+  if (typeof value === 'string') {
+    const matches = value.match(/\d+(?:\.\d+)?/g);
+    if (matches) {
+      for (const m of matches) {
+        out.add(m);
+        const asNum = Number(m);
+        if (Number.isFinite(asNum)) out.add(String(asNum));
+      }
     }
+    return out;
   }
+  if (Array.isArray(value)) {
+    for (const item of value) collectAllowedNumbers(item, out);
+    return out;
+  }
+  if (typeof value === 'object') {
+    for (const v of Object.values(value)) collectAllowedNumbers(v, out);
+  }
+  return out;
+};
+
+const buildVerifiedFactsPayload = (match) => {
+  const latestScorecard = (match.scorecard?.innings || [])
+    .slice(-1)
+    .map((inn) => ({
+      inning: inn.inning,
+      team: inn.team || '',
+      battingRuns: inn.battingRuns,
+      extras: inn.extras,
+      topBatters: (inn.batting || []).slice(0, 5).map((b) => ({
+        name: b.name,
+        runs: b.runs,
+        balls: b.balls,
+        fours: b.fours,
+        sixes: b.sixes,
+        out: b.out,
+        dismissal: b.dismissal,
+      })),
+      topBowlers: (inn.bowling || []).slice(0, 4).map((bw) => ({
+        name: bw.name,
+        overs: bw.overs,
+        runs: bw.runs,
+        wickets: bw.wickets,
+        economy: bw.economy,
+      })),
+    }));
+
+  const recentBalls = Array.isArray(match.ballByBall)
+    ? match.ballByBall.slice(-6)
+    : [];
 
   return {
-    skipped: false,
-    ballId: String(updated._id),
-    seq: updated.seq,
-    commentary: updated.commentary,
-    commentaryStatus: updated.commentaryStatus,
-    attempts: updated.commentaryAttempts,
+    home: match.home,
+    away: match.away,
+    homeScore: match.homeScore,
+    awayScore: match.awayScore,
+    homeInnings: match.homeInnings,
+    awayInnings: match.awayInnings,
+    status: match.status,
+    statusText: match.statusText,
+    competition: match.competition,
+    currentInnings: match.currentInnings,
+    currentRunRate: match.currentRunRate,
+    requiredRunRate: match.requiredRunRate,
+    target: match.target,
+    runsNeeded: match.runsNeeded,
+    ballsRemaining: match.ballsRemaining,
+    recentBalls,
+    latestScorecard,
   };
 };
 
-/**
- * Non-blocking fire-and-forget scheduler so WebSocket ball broadcast NEVER waits on Gemini.
- */
-const enqueueBallCommentary = (ballDoc) => {
-  const id = ballDoc?._id || ballDoc?.id;
-  if (!id) return;
-  setImmediate(() => {
-    processBallCommentary(id).catch((err) => {
-      logGeminiError('COMMENTARY_QUEUE', err);
-    });
-  });
+const hasMinimumVerifiedData = (match) =>
+  Boolean(
+    match &&
+      (match.home || match.away) &&
+      (match.homeScore ||
+        match.awayScore ||
+        (Array.isArray(match.homeInnings) && match.homeInnings.length > 0) ||
+        (Array.isArray(match.awayInnings) && match.awayInnings.length > 0) ||
+        (Array.isArray(match.scorecard?.innings) &&
+          match.scorecard.innings.length > 0))
+  );
+
+const validateGroundedCommentary = (text, facts) => {
+  if (typeof text !== 'string') return { ok: false, reason: 'EMPTY_TEXT' };
+  const cleaned = text.replace(/\s+/g, ' ').replace(/^["']|["']$/g, '').trim();
+  if (cleaned.length < 10 || cleaned.length > 420) {
+    return { ok: false, reason: 'INVALID_LENGTH' };
+  }
+
+  const allowed = collectAllowedNumbers(facts);
+  const foundNumbers = cleaned.match(/\d+(?:\.\d+)?/g) || [];
+  for (const num of foundNumbers) {
+    const normalized = String(Number(num));
+    if (!allowed.has(num) && !allowed.has(normalized)) {
+      return { ok: false, reason: `UNVERIFIED_NUMBER:${num}` };
+    }
+  }
+
+  return { ok: true, text: cleaned };
+};
+
+const generateLiveMatchCommentary = async (match) => {
+  if (!hasMinimumVerifiedData(match)) {
+    return {
+      commentary: INSUFFICIENT_DATA_MESSAGE,
+      insufficientData: true,
+      groundedOnBallByBall: false,
+      model: null,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
+  const cfg = getGeminiConfig();
+  if (!customCommentaryGenerator && !cfg.configured) {
+    throw new ApiError(
+      503,
+      'GEMINI_NOT_CONFIGURED',
+      'AI commentary is unavailable because GEMINI_API_KEY is not configured on the backend.'
+    );
+  }
+
+  const facts = buildVerifiedFactsPayload(match);
+  const prompt = `<LIVE_MATCH_DATA>\n${JSON.stringify(facts)}\n</LIVE_MATCH_DATA>`;
+
+  try {
+    const raw = customCommentaryGenerator
+      ? await customCommentaryGenerator(facts)
+      : await generateContent({
+          systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
+          userPrompt: prompt,
+          temperature: 0.2,
+          maxOutputTokens: 120,
+          responseMimeType: 'text/plain',
+        });
+
+    const validation = validateGroundedCommentary(raw, facts);
+    if (!validation.ok) {
+      logGeminiError('COMMENTARY_GUARDRAIL', {
+        code: validation.reason,
+        message: `Blocked ungrounded commentary (${validation.reason}).`,
+      });
+      throw new ApiError(
+        502,
+        'AI_GROUNDING_FAILED',
+        'AI commentary could not be verified against live match data and was blocked.'
+      );
+    }
+
+    return {
+      commentary: validation.text,
+      insufficientData: false,
+      groundedOnBallByBall: facts.recentBalls.length > 0,
+      model: cfg.model,
+      generatedAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    logGeminiError('COMMENTARY', err);
+    const status =
+      err?.code === 'GEMINI_NOT_CONFIGURED'
+        ? 503
+        : err?.code === 'GEMINI_TIMEOUT'
+          ? 504
+          : err?.code === 'GEMINI_RATE_LIMITED'
+            ? 429
+            : 502;
+    throw new ApiError(
+      status,
+      err?.code || 'GEMINI_UNAVAILABLE',
+      'AI commentary is temporarily unavailable.'
+    );
+  }
 };
 
 module.exports = {
-  MAX_COMMENTARY_ATTEMPTS,
-  buildFallbackCommentary,
-  validateCommentaryText,
-  processBallCommentary,
-  enqueueBallCommentary,
+  INSUFFICIENT_DATA_MESSAGE,
+  generateLiveMatchCommentary,
+  validateGroundedCommentary,
+  buildVerifiedFactsPayload,
+  hasMinimumVerifiedData,
   setCommentaryGenerator,
-  setCommentaryBroadcaster,
-  setCommentaryRetryDelay,
 };

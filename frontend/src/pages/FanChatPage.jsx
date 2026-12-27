@@ -1,5 +1,7 @@
+import { MessageSquare } from 'lucide-react';
 import ChatPanel from '../components/ChatPanel';
 import StatusBadge from '../components/StatusBadge';
+import EmptyState from '../components/EmptyState';
 import { useMatchStream } from '../context/MatchStreamContext';
 
 export function FanChatPage() {
@@ -16,19 +18,24 @@ export function FanChatPage() {
             Fan Chat
           </h1>
           <p className="mt-1 text-sm text-kb-secondary">
-            Real-time match-specific fan chat protected by rate limiting and Gemini AI moderation.
+            Real-time chat scoped to an active live cricket match with Gemini AI moderation.
           </p>
         </div>
         <StatusBadge
-          status={wsStatus === 'live' ? 'live' : 'loading'}
-          label={wsStatus === 'live' ? 'WS LIVE' : 'CONNECTING'}
+          status={match && wsStatus === 'live' ? 'live' : 'planned'}
+          label={match ? 'LIVE ROOM' : 'NO LIVE MATCH'}
         />
       </div>
 
-      <ChatPanel
-        matchId={match?.matchId || 'demo'}
-        lastChatMessage={lastChatMessage}
-      />
+      {!match ? (
+        <EmptyState
+          icon={MessageSquare}
+          title="No live cricket matches currently."
+          description="Fan chat opens automatically whenever a real live cricket match is running."
+        />
+      ) : (
+        <ChatPanel matchId={match.slug} lastChatMessage={lastChatMessage} />
+      )}
     </div>
   );
 }

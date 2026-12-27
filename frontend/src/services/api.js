@@ -6,7 +6,7 @@ const baseURL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 const api = axios.create({
   baseURL,
-  timeout: 10000,
+  timeout: 12000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -29,7 +29,7 @@ api.interceptors.response.use(
       message:
         error.response?.data?.error?.message ||
         error.message ||
-        'Unable to reach the Krikbuzz Live API.',
+        'Live cricket data temporarily unavailable.',
       details: error.response?.data?.error?.details || [],
       requestId: error.response?.headers?.['x-request-id'] || null,
     };
@@ -62,36 +62,21 @@ export const verifyAdminAccess = async () => {
   return data;
 };
 
-export const fetchMatches = async () => {
-  const { data } = await api.get('/matches');
+export const fetchLiveCricketMatches = async () => {
+  const { data } = await api.get('/cricket/live');
   return data;
 };
 
-export const fetchMatchBallsSince = async (matchId, since = 0) => {
-  const { data } = await api.get(`/matches/${encodeURIComponent(matchId)}/balls`, {
-    params: { since },
-  });
-  return data;
-};
-
-export const fetchPredictionWindow = async (matchId) => {
+export const fetchLiveCricketMatchDetail = async (slug) => {
   const { data } = await api.get(
-    `/matches/${encodeURIComponent(matchId)}/predictions/window`
+    `/cricket/matches/${encodeURIComponent(slug)}`
   );
   return data;
 };
 
-export const submitPrediction = async (matchId, { innings, over, bucket }) => {
+export const generateLiveCommentary = async (slug) => {
   const { data } = await api.post(
-    `/matches/${encodeURIComponent(matchId)}/predictions`,
-    { innings, over, bucket }
-  );
-  return data;
-};
-
-export const fetchLeaderboard = async (matchId) => {
-  const { data } = await api.get(
-    `/matches/${encodeURIComponent(matchId)}/leaderboard`
+    `/cricket/matches/${encodeURIComponent(slug)}/commentary`
   );
   return data;
 };
@@ -126,43 +111,6 @@ export const fetchAdminOverview = async () => {
 
 export const fetchAdminUsers = async () => {
   const { data } = await api.get('/admin/users');
-  return data;
-};
-
-export const simulateMatchAction = async (matchId, payload) => {
-  const { data } = await api.post(
-    `/matches/${encodeURIComponent(matchId)}/simulate`,
-    payload
-  );
-  return data;
-};
-
-export const fetchInningsSummaries = async (matchId) => {
-  const { data } = await api.get(
-    `/matches/${encodeURIComponent(matchId)}/summary`
-  );
-  return data;
-};
-
-export const generateInningsSummaryApi = async (matchId, innings) => {
-  const { data } = await api.post(
-    `/matches/${encodeURIComponent(matchId)}/summary/generate`,
-    innings ? { innings } : {}
-  );
-  return data;
-};
-
-export const fetchRealCricketMatches = async ({ date } = {}) => {
-  const params = {};
-  if (date) params.date = date;
-  const { data } = await api.get('/cricket/matches', { params });
-  return data;
-};
-
-export const fetchRealCricketMatchDetail = async (slug) => {
-  const { data } = await api.get(
-    `/cricket/matches/${encodeURIComponent(slug)}`
-  );
   return data;
 };
 

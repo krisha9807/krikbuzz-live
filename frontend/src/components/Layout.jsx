@@ -2,10 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
-  Bell,
-  BellOff,
   ChevronDown,
   Download,
+  ExternalLink,
   Home,
   LogOut,
   Menu,
@@ -22,32 +21,30 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useMatchStream } from '../context/MatchStreamContext';
-import { useToast } from '../context/ToastContext';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
-import {
-  getWicketAlertPreference,
-  isNotificationsSupported,
-  requestWicketNotificationPermission,
-  setWicketAlertPreference,
-} from '../utils/wicketNotifications';
 import { UserAvatar } from './BroadcastUI';
 import Button from './Button';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/match', label: 'Live Match', icon: Radio },
-  { to: '/commentary', label: 'Commentary', icon: Mic },
-  { to: '/predictions', label: 'Predictions', icon: Target },
-  { to: '/leaderboard', label: 'Leaderboard', icon: Trophy },
+  { to: '/commentary', label: 'AI Commentary', icon: Mic },
   { to: '/chat', label: 'Fan Chat', icon: MessageSquare },
   { to: '/ask', label: 'Ask Match AI', icon: Sparkles },
+  { to: '/predictions', label: 'Predictions', icon: Target },
+  { to: '/leaderboard', label: 'Leaderboard', icon: Trophy },
 ];
 
 export function Layout({ children }) {
   const { isAuthenticated, isAdmin, user, logout } = useAuth();
-  const { match, wsStatus, lastSeq, isOnline, usingCachedData, lastSyncedAt } =
-    useMatchStream();
-  const { pushToast } = useToast();
+  const {
+    matches,
+    match,
+    wsStatus,
+    isOnline,
+    attribution,
+    attributionUrl,
+  } = useMatchStream();
   const { canInstall, promptInstall } = useInstallPrompt();
   const navigate = useNavigate();
   const location = useLocation();
@@ -56,19 +53,11 @@ export function Layout({ children }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef(null);
 
-  const [alertsOn, setAlertsOn] = useState(() =>
-    isNotificationsSupported() &&
-    Notification.permission === 'granted' &&
-    getWicketAlertPreference()
-  );
-
-  // Close menus on route change
   useEffect(() => {
     setMenuOpen(false);
     setProfileOpen(false);
   }, [location.pathname]);
 
-  // Escape & outside-click close
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
@@ -96,51 +85,26 @@ export function Layout({ children }) {
     navigate('/login');
   };
 
-  const handleToggleAlerts = async () => {
-    if (!isNotificationsSupported()) {
-      pushToast({
-        tone: 'warning',
-        title: 'Wicket Alerts',
-        message: 'Browser notifications are not supported on this device.',
-      });
-      return;
-    }
-    if (alertsOn) {
-      setWicketAlertPreference(false);
-      setAlertsOn(false);
-      pushToast({
-        tone: 'info',
-        title: 'Wicket Alerts',
-        message: 'Wicket push notifications muted.',
-      });
-      return;
-    }
-    const perm = await requestWicketNotificationPermission();
-    if (perm === 'granted') {
-      setAlertsOn(true);
-      pushToast({
-        tone: 'success',
-        title: 'Wicket Alerts Enabled',
-        message: 'You will get a single push alert whenever a wicket falls.',
-      });
-    } else {
-      setAlertsOn(false);
-      pushToast({
-        tone: 'warning',
-        title: 'Permission Needed',
-        message: 'Notification permission was denied in browser settings.',
-      });
-    }
-  };
-
   const isAuthPage = location.pathname === '/login' || location.pathname === '/signup';
 
   const wsBadge =
     wsStatus === 'live'
-      ? { dot: 'bg-kb-primary animate-pulse-dot', text: `LIVE #${lastSeq}`, cls: 'border-kb-primary/35 text-kb-primary bg-kb-primary/10' }
+      ? {
+          dot: 'bg-kb-primary animate-pulse-dot',
+          text: `${matches.length} LIVE`,
+          cls: 'border-kb-primary/35 text-kb-primary bg-kb-primary/10',
+        }
       : wsStatus === 'replaying' || wsStatus === 'connecting' || wsStatus === 'reconnecting'
-        ? { dot: 'bg-kb-gold animate-pulse', text: 'SYNCING', cls: 'border-kb-gold/35 text-kb-gold bg-kb-gold/10' }
-        : { dot: 'bg-kb-danger', text: 'OFFLINE', cls: 'border-kb-danger/35 text-kb-danger bg-kb-danger/10' };
+        ? {
+            dot: 'bg-kb-gold animate-pulse',
+            text: 'SYNCING',
+            cls: 'border-kb-gold/35 text-kb-gold bg-kb-gold/10',
+          }
+        : {
+            dot: 'bg-kb-danger',
+            text: 'OFFLINE',
+            cls: 'border-kb-danger/35 text-kb-danger bg-kb-danger/10',
+          };
 
   const sidebarLinkClass = ({ isActive }) =>
     `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
@@ -161,7 +125,6 @@ export function Layout({ children }) {
       {/* Broadcast Top Navigation Bar */}
       <header className="sticky top-0 z-40 h-16 border-b border-kb-border bg-kb-bg/90 backdrop-blur-md">
         <div className="flex h-full items-center justify-between gap-3 px-4 lg:px-6">
-          {/* Left: Brand & Mobile Menu Toggle */}
           <div className="flex items-center gap-3 min-w-0">
             {!isAuthPage && (
               <button
@@ -188,36 +151,32 @@ export function Layout({ children }) {
                   Krikbuzz <span className="text-kb-primary">Live</span>
                 </p>
                 <p className="hidden text-[10px] font-medium uppercase tracking-widest text-kb-secondary sm:block mt-0.5">
-                  Match Centre
+                  Real Live Cricket
                 </p>
               </div>
             </Link>
           </div>
 
-          {/* Center: Compact Live Match Ticker (Desktop) */}
+          {/* Center: Real Live Match Ticker */}
           {match && !isAuthPage && (
             <Link
-              to="/match"
-              className="hidden md:flex items-center gap-3 rounded-full border border-kb-border bg-kb-card px-4 py-1.5 text-xs hover:border-kb-primary/40 transition-colors"
+              to={`/match/${encodeURIComponent(match.slug)}`}
+              className="hidden md:flex items-center gap-2.5 rounded-full border border-kb-border bg-kb-card px-4 py-1.5 text-xs hover:border-kb-primary/40 transition-colors max-w-md truncate"
             >
-              <span className="inline-flex items-center gap-1.5 font-semibold text-kb-primary">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-kb-primary shrink-0">
                 <span className="h-1.5 w-1.5 rounded-full bg-kb-primary animate-pulse-dot" aria-hidden="true" />
-                {match.teams?.[match.battingTeam]?.shortName || 'LIVE'}
+                LIVE
               </span>
-              <span className="font-display font-bold text-kb-text tabular-nums">
-                {match.currentScore}/{match.wickets}
-              </span>
-              <span className="text-kb-secondary tabular-nums">
-                ({match.overs} ov)
+              <span className="truncate font-medium text-kb-text">
+                {match.home} {match.homeScore || ''} vs {match.away} {match.awayScore || ''}
               </span>
             </Link>
           )}
 
-          {/* Right: Live Badge, Alerts, PWA Install, Profile Menu */}
+          {/* Right: Live Badge, PWA Install, Profile Menu */}
           <div className="flex items-center gap-2 shrink-0">
             <Link
-              to="/match"
-              title={`WebSocket status: ${wsStatus}, last seq #${lastSeq}`}
+              to="/"
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-mono font-semibold ${wsBadge.cls}`}
             >
               <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${wsBadge.dot}`} />
@@ -235,21 +194,6 @@ export function Layout({ children }) {
                 Install
               </Button>
             )}
-
-            <button
-              type="button"
-              onClick={handleToggleAlerts}
-              aria-pressed={alertsOn}
-              aria-label={alertsOn ? 'Mute wicket notifications' : 'Enable wicket notifications'}
-              title={alertsOn ? 'Wicket alerts on (click to mute)' : 'Enable wicket alerts'}
-              className={`hidden sm:inline-flex items-center justify-center rounded-xl border p-2 transition-colors ${
-                alertsOn
-                  ? 'border-kb-primary/40 bg-kb-primary/15 text-kb-primary'
-                  : 'border-kb-border bg-kb-card text-kb-secondary hover:text-kb-text hover:border-kb-primary/40'
-              }`}
-            >
-              {alertsOn ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
-            </button>
 
             {isAuthenticated ? (
               <div className="relative" ref={profileRef}>
@@ -331,21 +275,17 @@ export function Layout({ children }) {
         </div>
       </header>
 
-      {/* Offline Cached Scorecard Banner */}
-      {(!isOnline || usingCachedData) && (
+      {!isOnline && (
         <div
           role="status"
           className="flex items-center justify-center gap-2 border-b border-kb-gold/35 bg-kb-gold/10 px-4 py-2 text-xs text-kb-gold"
         >
           <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            <strong>Offline Scorecard:</strong> Showing cached match data
-            {lastSyncedAt ? ` (last synced ${new Date(lastSyncedAt).toLocaleTimeString()})` : ''}.
-          </span>
+          <span>You are offline. Reconnect to receive live cricket scores.</span>
         </div>
       )}
 
-      {/* Mobile Slide-Down Drawer */}
+      {/* Mobile Drawer */}
       {menuOpen && !isAuthPage && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div
@@ -400,15 +340,7 @@ export function Layout({ children }) {
               </div>
             </div>
 
-            <div className="pt-4 border-t border-kb-border space-y-2">
-              <button
-                type="button"
-                onClick={handleToggleAlerts}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-kb-border bg-kb-surface px-3 py-2 text-xs font-medium text-kb-text"
-              >
-                {alertsOn ? <Bell className="h-3.5 w-3.5 text-kb-primary" /> : <BellOff className="h-3.5 w-3.5" />}
-                {alertsOn ? 'Wicket Alerts On' : 'Enable Wicket Alerts'}
-              </button>
+            <div className="pt-4 border-t border-kb-border">
               {!isAuthenticated ? (
                 <div className="grid grid-cols-2 gap-2">
                   <Link to="/login">
@@ -429,7 +361,7 @@ export function Layout({ children }) {
         </div>
       )}
 
-      {/* Main Body Shell: Persistent Desktop Sidebar + Content */}
+      {/* Main Shell: Persistent Sidebar + Content */}
       <div className="flex flex-1 min-h-0">
         {!isAuthPage && (
           <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-kb-border bg-kb-card/60 sticky top-16 h-[calc(100vh-4rem)]">
@@ -470,10 +402,10 @@ export function Layout({ children }) {
               </div>
             </nav>
 
-            {match && (
-              <div className="p-3 border-t border-kb-border">
+            <div className="p-3 border-t border-kb-border">
+              {match ? (
                 <Link
-                  to="/match"
+                  to={`/match/${encodeURIComponent(match.slug)}`}
                   className="block rounded-xl border border-kb-border bg-kb-surface/60 p-3 hover:border-kb-primary/40 transition-colors"
                 >
                   <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider">
@@ -481,18 +413,20 @@ export function Layout({ children }) {
                       <span className="h-1.5 w-1.5 rounded-full bg-kb-primary animate-pulse-dot" />
                       Live Now
                     </span>
-                    <span className="font-mono text-kb-secondary">#{lastSeq}</span>
                   </div>
                   <p className="mt-1.5 text-xs font-semibold text-kb-text truncate">
-                    {match.teams?.home?.shortName || 'IND'} vs {match.teams?.away?.shortName || 'AUS'}
+                    {match.home} vs {match.away}
                   </p>
-                  <p className="mt-0.5 font-display text-lg font-extrabold text-kb-text tabular-nums">
-                    {match.currentScore}/{match.wickets}{' '}
-                    <span className="text-xs font-normal text-kb-secondary">({match.overs})</span>
+                  <p className="mt-0.5 text-xs text-kb-secondary tabular-nums truncate">
+                    {match.homeScore || '—'} · {match.awayScore || '—'}
                   </p>
                 </Link>
-              </div>
-            )}
+              ) : (
+                <div className="rounded-xl border border-kb-border bg-kb-surface/40 p-3 text-[11px] text-kb-secondary">
+                  No live cricket matches currently.
+                </div>
+              )}
+            </div>
           </aside>
         )}
 
@@ -511,12 +445,20 @@ export function Layout({ children }) {
       {!isAuthPage && (
         <footer className="border-t border-kb-border bg-kb-bg">
           <div className="flex flex-col items-center justify-between gap-2 px-6 py-4 text-[11px] text-kb-secondary sm:flex-row">
-            <p>Krikbuzz Live — Real-Time Cricket Match Centre</p>
+            <p>Krikbuzz Live — Real-Time Live Cricket Scores</p>
             <div className="flex items-center gap-4">
+              <a
+                href={attributionUrl || 'https://sportscore.com'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 hover:text-kb-primary transition-colors"
+              >
+                {attribution || 'Powered by SportScore'}
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
               <Link to="/status" className="hover:text-kb-primary transition-colors">
                 System Status
               </Link>
-              <span>WebSocket · MongoDB · Gemini AI</span>
             </div>
           </div>
         </footer>

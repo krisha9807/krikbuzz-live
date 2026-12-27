@@ -7,7 +7,6 @@ import { ToastProvider } from './context/ToastContext';
 import { MatchStreamProvider } from './context/MatchStreamContext';
 import HomePage from './pages/HomePage';
 import LiveMatchPage from './pages/LiveMatchPage';
-import RealMatchDetailPage from './pages/RealMatchDetailPage';
 import CommentaryPage from './pages/CommentaryPage';
 import PredictionsPage from './pages/PredictionsPage';
 import LeaderboardPage from './pages/LeaderboardPage';
@@ -29,20 +28,18 @@ export function App() {
             <BrowserRouter>
               <Layout>
                 <Routes>
-                  {/* 9 Core Phase 9 Pages */}
                   <Route path="/" element={<HomePage />} />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/signup" element={<SignupPage />} />
                   <Route path="/match" element={<LiveMatchPage />} />
-                  <Route path="/matches/:matchId" element={<LiveMatchPage />} />
-                  <Route path="/cricket/:slug" element={<RealMatchDetailPage />} />
+                  <Route path="/match/:slug" element={<LiveMatchPage />} />
+                  <Route path="/matches/:slug" element={<LiveMatchPage />} />
+                  <Route path="/cricket/:slug" element={<LiveMatchPage />} />
                   <Route path="/commentary" element={<CommentaryPage />} />
                   <Route path="/predictions" element={<PredictionsPage />} />
                   <Route path="/leaderboard" element={<LeaderboardPage />} />
                   <Route path="/chat" element={<FanChatPage />} />
                   <Route path="/ask" element={<AskMatchPage />} />
-
-                  {/* Supporting Utility & Protected Pages */}
                   <Route path="/status" element={<SystemStatusPage />} />
                   <Route
                     path="/profile"

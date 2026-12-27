@@ -33,6 +33,12 @@ const createChatMessage = asyncHandler(async (req, res) => {
     type: 'chat_message',
     message,
   });
+  if (req.params.id !== 'live') {
+    activeWsBroadcaster('live', {
+      type: 'chat_message',
+      message,
+    });
+  }
 
   res.status(201).json({ message });
 });

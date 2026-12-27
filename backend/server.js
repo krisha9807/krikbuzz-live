@@ -2,15 +2,31 @@ const http = require('http');
 const env = require('./src/config/env');
 const { connectDB, disconnectDB } = require('./src/config/db');
 const createApp = require('./src/app');
-const simulatorService = require('./src/services/simulator.service');
 const wsManager = require('./src/ws/wsManager');
-const { setCommentaryBroadcaster } = require('./src/services/ai/commentary.service');
+const liveCricketStream = require('./src/services/liveCricketStream.service');
 const { getGeminiConfig } = require('./src/services/ai/gemini.client');
+const { getProviderConfigStatus } = require('./src/services/sportscore.service');
 const redisBus = require('./src/services/redisBus.service');
 
 const startServer = async () => {
   env.assertJwtConfig();
   const dbStatus = await connectDB();
+  if (!dbStatus.connected) {
+    console.warn(
+      '[DB] MongoDB is not connected — real live cricket scores continue streaming via SportScore + in-memory WebSocket buffer. Auth/chat require MongoDB.'
+    );
+  }
+
+  const providerCfg = getProviderConfigStatus();
+  if (providerCfg.configured) {
+    console.log(
+      `[CRICKET] Live provider configured (${providerCfg.provider}, poll=${providerCfg.pollIntervalSeconds}s, cache=${providerCfg.cacheTtlSeconds}s, mode=${providerCfg.updateMode})`
+    );
+  } else {
+    console.error(
+      '[CRICKET] ERROR: SPORTSCORE_BASE_URL is not configured. Live cricket endpoints will return 503.'
+    );
+  }
 
   const geminiCfg = getGeminiConfig();
   if (geminiCfg.configured) {
@@ -19,32 +35,24 @@ const startServer = async () => {
     );
   } else {
     console.warn(
-      '[AI] WARN: GEMINI_API_KEY is not set in backend/.env. Chat moderation returns 503, commentary uses fallback, and Ask the Match returns verified DB facts.'
+      '[AI] WARN: GEMINI_API_KEY is not set in backend/.env. AI commentary, Ask the Match AI formatting, and chat moderation will report unavailable.'
     );
   }
 
   const app = createApp();
   const server = http.createServer(app);
 
-  // Attach native WebSocket server (/ws?matchId=demo&since=0) + optional Redis Pub/Sub (G1)
+  // Attach native WebSocket server (/ws?channel=live&since=0 or /ws?channel=<slug>&since=0)
   wsManager.attach(server);
   if (env.redisEnabled) {
     wsManager.setEventBus(redisBus);
     await redisBus.connect();
   }
-  setCommentaryBroadcaster((matchId, payload) => {
-    wsManager.broadcastEvent(matchId, payload);
-  });
-  simulatorService.setBallListener((savedBall) => {
-    wsManager.broadcastBall(savedBall);
-  });
-  simulatorService.setEventListener((matchId, eventPayload) => {
-    wsManager.broadcastEvent(matchId, eventPayload);
-  });
 
   server.on('error', async (err) => {
     console.error(`[SERVER] Failed to bind port ${env.port}: ${err.message}`);
     try {
+      liveCricketStream.stop();
       await wsManager.close();
       await disconnectDB();
     } catch (_cleanupErr) {
@@ -53,54 +61,19 @@ const startServer = async () => {
     process.exit(1);
   });
 
-  let simRetryTimer = null;
-
-  server.listen(env.port, async () => {
+  server.listen(env.port, () => {
     console.log(
       `[SERVER] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`
     );
-    console.log(`[SERVER] Health endpoint: http://localhost:${env.port}/api/health`);
-    console.log(`[SERVER] WebSocket endpoint: ws://localhost:${env.port}/ws?matchId=demo&since=0`);
+    console.log(`[SERVER] Live matches endpoint: http://localhost:${env.port}/api/cricket/live`);
+    console.log(`[SERVER] WebSocket endpoint: ws://localhost:${env.port}/ws?channel=live&since=0`);
 
-    // Start simulator ONLY after successfully binding the server port.
-    // If a previous crashed/restarting instance briefly holds the MongoDB lease,
-    // retry automatically until the lease expires instead of giving up permanently.
-    if (dbStatus.connected && process.env.SIMULATOR_AUTO_START !== 'false') {
-      const tryStartSimulator = async () => {
-        try {
-          const result = await simulatorService.start();
-          if (result && result.started) {
-            if (simRetryTimer) {
-              clearInterval(simRetryTimer);
-              simRetryTimer = null;
-            }
-          } else if (result?.reason === 'lease_held_by_another_instance') {
-            console.log('[SIM] Waiting for previous simulator lease to expire before retrying...');
-          }
-        } catch (err) {
-          console.error(`[SIM] Failed to start simulator: ${err.message}`);
-        }
-      };
-
-      await tryStartSimulator();
-      if (!simulatorService.getStatus().isRunning) {
-        simRetryTimer = setInterval(tryStartSimulator, 5000);
-        if (typeof simRetryTimer.unref === 'function') simRetryTimer.unref();
-      }
-    } else if (!dbStatus.connected) {
-      console.warn(
-        '[SIM] MongoDB is not connected — skipping demo match simulator start until database is available.'
-      );
-    }
+    liveCricketStream.start();
   });
 
   const shutdown = async (signal) => {
     console.log(`[SERVER] Received ${signal}. Shutting down gracefully...`);
-    if (simRetryTimer) {
-      clearInterval(simRetryTimer);
-      simRetryTimer = null;
-    }
-    await simulatorService.stop();
+    liveCricketStream.stop();
     await wsManager.close();
     await redisBus.disconnect();
     server.close(async () => {

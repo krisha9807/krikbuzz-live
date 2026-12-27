@@ -1,93 +1,49 @@
-const Match = require('../models/Match');
-const Ball = require('../models/Ball');
 const ApiError = require('../utils/ApiError');
-const { computeScoreboardFromBalls } = require('../engine/cricketEngine');
+const sportScoreService = require('./sportscore.service');
 
-const buildMatchWithPersistedScoreboard = async (matchDoc) => {
-  const inningsBalls = await Ball.find({
-    matchId: matchDoc.matchId,
-    cycleNumber: matchDoc.cycleNumber || 1,
-    innings: matchDoc.innings || 1,
-  })
-    .sort({ seq: 1 })
-    .lean();
-
-  const latestBall = await Ball.findOne({ matchId: matchDoc.matchId })
-    .sort({ seq: -1 })
-    .select('seq')
-    .lean();
-
-  const scoreboard = computeScoreboardFromBalls(inningsBalls);
-
-  return matchDoc.toPublicJSON({
-    currentScore: scoreboard.currentScore,
-    wickets: scoreboard.wickets,
-    legalBalls: scoreboard.legalBalls,
-    overs: scoreboard.overs,
-    runRate: scoreboard.runRate,
-    extras: scoreboard.extras,
-    lastSeq: Math.max(matchDoc.lastSeq || 0, latestBall ? latestBall.seq : 0),
-    ballCount: scoreboard.ballCount,
-  });
-};
-
+/**
+ * Returns ONLY real ongoing live cricket matches from the configured provider.
+ * Never returns simulated, demo, upcoming, or completed matches.
+ */
 const listMatches = async () => {
-  const docs = await Match.find({}).sort({ updatedAt: -1 });
-  return Promise.all(docs.map((doc) => buildMatchWithPersistedScoreboard(doc)));
+  try {
+    const result = await sportScoreService.getLiveCricketMatches();
+    return result.matches.map((m) => ({
+      ...m,
+      matchId: m.slug,
+      isSimulated: false,
+      title: `${m.home} vs ${m.away}`,
+    }));
+  } catch (_err) {
+    return [];
+  }
 };
 
+/**
+ * Returns ball-by-ball updates ONLY if the real provider supplies them.
+ * Never fabricates fake deliveries.
+ */
 const getMatchBallsSince = async (matchId, since = 0) => {
-  const match = await Match.findOne({ matchId });
-  if (!match) {
-    throw new ApiError(404, 'NOT_FOUND', `Match "${matchId}" not found.`);
+  const detail = await sportScoreService.getCricketMatchDetails(matchId);
+  if (!detail?.match) {
+    throw new ApiError(404, 'NOT_FOUND', `Live match "${matchId}" not found.`);
   }
 
-  const balls = await Ball.find({
-    matchId,
-    seq: { $gt: since },
-  })
-    .sort({ seq: 1 })
-    .lean();
-
-  const normalizedBalls = balls.map((ball) => ({
-    id: String(ball._id),
-    matchId: ball.matchId,
-    seq: ball.seq,
-    cycleNumber: ball.cycleNumber,
-    innings: ball.innings,
-    overNumber: ball.overNumber,
-    ballNumber: ball.ballNumber,
-    oversDisplay: ball.oversDisplay,
-    batter: ball.batter,
-    bowler: ball.bowler,
-    batterRuns: ball.batterRuns,
-    extraRuns: ball.extraRuns,
-    extraType: ball.extraType,
-    totalRuns: ball.totalRuns,
-    wicket: ball.wicket,
-    wicketType: ball.wicketType,
-    dismissedBatter: ball.dismissedBatter,
-    isLegalDelivery: ball.isLegalDelivery,
-    label: ball.label,
-    commentaryStatus: ball.commentaryStatus,
-    commentary: ball.commentary,
-    scoreAfter: ball.scoreAfter,
-    createdAt: ball.createdAt,
-    updatedAt: ball.updatedAt,
-  }));
-
-  const scoreboardMatch = await buildMatchWithPersistedScoreboard(match);
+  const balls = Array.isArray(detail.match.ballByBall)
+    ? detail.match.ballByBall.slice(since)
+    : [];
 
   return {
-    matchId,
+    matchId: detail.match.slug,
     since,
-    lastSeq: scoreboardMatch.lastSeq,
-    balls: normalizedBalls,
+    lastSeq: Array.isArray(detail.match.ballByBall) ? detail.match.ballByBall.length : 0,
+    ballByBallAvailable: detail.match.ballByBallAvailable,
+    updateMode: 'periodic',
+    balls,
   };
 };
 
 module.exports = {
   listMatches,
   getMatchBallsSince,
-  buildMatchWithPersistedScoreboard,
 };

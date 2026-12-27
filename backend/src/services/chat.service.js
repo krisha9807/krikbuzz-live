@@ -1,8 +1,8 @@
 const mongoose = require('mongoose');
-const Match = require('../models/Match');
 const ChatMessage = require('../models/ChatMessage');
 const ApiError = require('../utils/ApiError');
 const { moderateChatMessage } = require('./moderation.service');
+const sportScoreService = require('./sportscore.service');
 
 const toPublicMessage = (doc) => ({
   id: String(doc._id || doc.id),
@@ -13,15 +13,24 @@ const toPublicMessage = (doc) => ({
   createdAt: doc.createdAt,
 });
 
-const postChatMessage = async ({ matchId, user, text }) => {
-  const matchExists = await Match.exists({ matchId });
-  if (!matchExists) {
-    throw new ApiError(404, 'NOT_FOUND', `Match "${matchId}" not found.`);
+const ensureRealMatchExists = async (matchId) => {
+  if (!matchId || matchId === 'demo') {
+    throw new ApiError(404, 'NOT_FOUND', 'No live cricket match selected.');
   }
+  const detail = await sportScoreService.getCricketMatchDetails(matchId);
+  if (!detail?.match || !detail.match.isLive) {
+    throw new ApiError(
+      404,
+      'NOT_FOUND',
+      'Fan chat is only available for currently live cricket matches.'
+    );
+  }
+};
 
-  // Required AI moderation (fail-closed: 503 if unavailable, 422 if rejected).
+const postChatMessage = async ({ matchId, user, text }) => {
+  await ensureRealMatchExists(matchId);
+
   const verdict = await moderateChatMessage(text);
-
   if (!verdict.allowed) {
     throw new ApiError(
       422,
@@ -43,13 +52,9 @@ const postChatMessage = async ({ matchId, user, text }) => {
   return toPublicMessage(saved);
 };
 
-/**
- * Paginated message history (returns messages oldest-to-newest inside page for natural chat UI).
- */
 const getMatchChatMessages = async (matchId, { limit = 30, before = null } = {}) => {
-  const matchExists = await Match.exists({ matchId });
-  if (!matchExists) {
-    throw new ApiError(404, 'NOT_FOUND', `Match "${matchId}" not found.`);
+  if (!matchId || matchId === 'demo') {
+    return { matchId, messages: [], hasMore: false, nextCursor: null };
   }
 
   const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 30, 1), 100);

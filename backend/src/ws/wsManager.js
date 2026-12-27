@@ -1,66 +1,28 @@
 const { WebSocketServer, WebSocket } = require('ws');
 const { URL } = require('url');
-const Ball = require('../models/Ball');
-const Match = require('../models/Match');
 const env = require('../config/env');
 
-const MATCH_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const CHANNEL_REGEX = /^[a-zA-Z0-9_-]{1,160}$/;
 const DEFAULT_RING_BUFFER_SIZE = 500;
 const DEFAULT_HEARTBEAT_MS = 30000;
 const MAX_PAYLOAD_BYTES = 16 * 1024;
 const MAX_BUFFERED_BYTES = 1024 * 1024; // 1 MB backpressure cap
 const MAX_LIVE_BUFFER_SIZE = 1000;
 
-const serializeBallRecord = (ball) => ({
-  id: String(ball._id || ball.id),
-  matchId: ball.matchId,
-  seq: ball.seq,
-  cycleNumber: ball.cycleNumber,
-  innings: ball.innings,
-  overNumber: ball.overNumber,
-  ballNumber: ball.ballNumber,
-  oversDisplay: ball.oversDisplay,
-  batter: ball.batter,
-  bowler: ball.bowler,
-  batterRuns: ball.batterRuns,
-  extraRuns: ball.extraRuns,
-  extraType: ball.extraType,
-  totalRuns: ball.totalRuns,
-  wicket: ball.wicket,
-  wicketType: ball.wicketType,
-  dismissedBatter: ball.dismissedBatter,
-  isLegalDelivery: ball.isLegalDelivery,
-  label: ball.label,
-  commentaryStatus: ball.commentaryStatus,
-  commentary: ball.commentary || '',
-  scoreAfter: ball.scoreAfter,
-  createdAt: ball.createdAt,
-  updatedAt: ball.updatedAt,
-});
-
-const buildBallEnvelope = (ballData, replayed = false) => ({
-  type: 'ball',
-  matchId: ballData.matchId,
-  seq: ballData.seq,
-  replayed,
-  ball: ballData,
-  timestamp: new Date().toISOString(),
-});
-
 class MatchWebSocketManager {
   constructor(options = {}) {
     this.wss = null;
-    this.rooms = new Map(); // matchId -> Set<clientState>
-    this.ringBuffers = new Map(); // matchId -> Array<{ seq, ballData, rawLive, rawReplay }>
+    this.rooms = new Map(); // channel -> Set<clientState>
+    this.ringBuffers = new Map(); // channel -> Array<{ seq, rawLive, rawReplay }>
     this.heartbeatTimer = null;
 
     this.ringBufferSize = options.ringBufferSize || DEFAULT_RING_BUFFER_SIZE;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs || DEFAULT_HEARTBEAT_MS;
     this.maxBufferedBytes = options.maxBufferedBytes || MAX_BUFFERED_BYTES;
-    this.replayDelayMs = options.replayDelayMs || 0; // Test hook to deterministically exercise replay/live race
+    this.replayDelayMs = options.replayDelayMs || 0;
     this.eventBus = options.eventBus || null;
+    this.snapshotProvider = options.snapshotProvider || null;
     this.metrics = {
-      dbReplayQueries: 0,
       memoryReplayHits: 0,
       broadcastCount: 0,
       remoteDeliveries: 0,
@@ -73,11 +35,19 @@ class MatchWebSocketManager {
     this.eventBus = bus || null;
     if (this.eventBus && typeof this.eventBus.setHandlers === 'function') {
       this.eventBus.setHandlers({
-        onRemoteBall: (ballData) => this.broadcastBall(ballData, { fromRemote: true }),
-        onRemoteEvent: (matchId, payload) =>
-          this.broadcastEvent(matchId, payload, { fromRemote: true }),
+        onRemoteBall: (payload) => {
+          if (payload?.channel && payload?.event) {
+            this.broadcastEvent(payload.channel, payload.event, { fromRemote: true });
+          }
+        },
+        onRemoteEvent: (channel, payload) =>
+          this.broadcastEvent(channel, payload, { fromRemote: true }),
       });
     }
+  }
+
+  setSnapshotProvider(fn) {
+    this.snapshotProvider = typeof fn === 'function' ? fn : null;
   }
 
   attach(httpServer) {
@@ -86,7 +56,7 @@ class MatchWebSocketManager {
     this.wss = new WebSocketServer({
       noServer: true,
       maxPayload: MAX_PAYLOAD_BYTES,
-      perMessageDeflate: false, // Predictable low CPU/RAM for high fan-out
+      perMessageDeflate: false,
     });
 
     this.httpServer = httpServer;
@@ -138,11 +108,15 @@ class MatchWebSocketManager {
       return;
     }
 
-    const matchId = (parsedUrl.searchParams.get('matchId') || '').trim();
+    const channel = (
+      parsedUrl.searchParams.get('channel') ||
+      parsedUrl.searchParams.get('matchId') ||
+      'live'
+    ).trim();
     const rawSince = parsedUrl.searchParams.get('since') ?? '0';
 
-    if (!MATCH_ID_REGEX.test(matchId)) {
-      this.rejectUpgrade(socket, 400, 'Invalid or missing matchId');
+    if (!CHANNEL_REGEX.test(channel)) {
+      this.rejectUpgrade(socket, 400, 'Invalid channel or matchId');
       return;
     }
 
@@ -158,45 +132,63 @@ class MatchWebSocketManager {
     }
 
     this.wss.handleUpgrade(req, socket, head, (ws) => {
-      this.handleConnection(ws, matchId, since);
+      this.handleConnection(ws, channel, since);
     });
   }
 
-  getRoom(matchId) {
-    let room = this.rooms.get(matchId);
+  getRoom(channel) {
+    let room = this.rooms.get(channel);
     if (!room) {
       room = new Set();
-      this.rooms.set(matchId, room);
+      this.rooms.set(channel, room);
     }
     return room;
   }
 
-  getRingBuffer(matchId) {
-    let buffer = this.ringBuffers.get(matchId);
+  getRingBuffer(channel) {
+    let buffer = this.ringBuffers.get(channel);
     if (!buffer) {
       buffer = [];
-      this.ringBuffers.set(matchId, buffer);
+      this.ringBuffers.set(channel, buffer);
     }
     return buffer;
   }
 
-  appendToRingBuffer(matchId, ballData) {
-    const buffer = this.getRingBuffer(matchId);
-    if (buffer.length > 0 && buffer[buffer.length - 1].seq >= ballData.seq) {
-      // Avoid duplicates or out-of-order entries in ring buffer
-      const exists = buffer.some((entry) => entry.seq === ballData.seq);
-      if (exists) return buffer[buffer.length - 1];
+  appendToRingBuffer(channel, eventPayload) {
+    const buffer = this.getRingBuffer(channel);
+    const seq = Number(eventPayload.seq);
+
+    if (Number.isInteger(seq) && seq > 0) {
+      if (buffer.some((entry) => entry.seq === seq)) {
+        return null; // Duplicate seq suppressed
+      }
     }
 
-    const rawLive = JSON.stringify(buildBallEnvelope(ballData, false));
-    const rawReplay = JSON.stringify(buildBallEnvelope(ballData, true));
-    const entry = { seq: ballData.seq, ballData, rawLive, rawReplay };
+    const timestamp = eventPayload.timestamp || new Date().toISOString();
+    const rawLive = JSON.stringify({
+      ...eventPayload,
+      channel,
+      matchId: channel,
+      replayed: false,
+      timestamp,
+    });
+    const rawReplay = JSON.stringify({
+      ...eventPayload,
+      channel,
+      matchId: channel,
+      replayed: true,
+      timestamp,
+    });
 
-    buffer.push(entry);
-    if (buffer.length > this.ringBufferSize) {
-      buffer.shift();
+    if (Number.isInteger(seq) && seq > 0) {
+      buffer.push({ seq, rawLive, rawReplay });
+      buffer.sort((a, b) => a.seq - b.seq);
+      if (buffer.length > this.ringBufferSize) {
+        buffer.splice(0, buffer.length - this.ringBufferSize);
+      }
     }
-    return entry;
+
+    return { seq, rawLive, rawReplay };
   }
 
   safeSend(ws, data) {
@@ -217,68 +209,40 @@ class MatchWebSocketManager {
     clientState.cleanedUp = true;
     clientState.liveBuffer.length = 0;
 
-    const room = this.rooms.get(clientState.matchId);
+    const room = this.rooms.get(clientState.channel);
     if (room) {
       room.delete(clientState);
       if (room.size === 0) {
-        this.rooms.delete(clientState.matchId);
+        this.rooms.delete(clientState.channel);
       }
     }
   }
 
-  async loadMissedBalls(matchId, since) {
-    // 1. Fast path: serve from shared per-match ring buffer (zero DB queries per client!)
-    const buffer = this.ringBuffers.get(matchId);
+  async loadMissedEvents(channel, since) {
+    const buffer = this.ringBuffers.get(channel);
     if (buffer && buffer.length > 0) {
-      const oldestSeq = buffer[0].seq;
-      const latestSeq = buffer[buffer.length - 1].seq;
-
-      if (since >= latestSeq) {
-        this.metrics.memoryReplayHits += 1;
-        return [];
-      }
-
-      if (since >= oldestSeq - 1) {
-        this.metrics.memoryReplayHits += 1;
-        return buffer
-          .filter((entry) => entry.seq > since)
-          .map((entry) => ({ seq: entry.seq, raw: entry.rawReplay }));
-      }
+      this.metrics.memoryReplayHits += 1;
+      return buffer
+        .filter((entry) => entry.seq > since)
+        .map((entry) => ({ seq: entry.seq, raw: entry.rawReplay }));
     }
-
-    // 2. Cold/deep replay fallback: query MongoDB once for this range
-    this.metrics.dbReplayQueries += 1;
-    const docs = await Ball.find({
-      matchId,
-      seq: { $gt: since },
-    })
-      .sort({ seq: 1 })
-      .lean();
-
-    return docs.map((doc) => {
-      const ballData = serializeBallRecord(doc);
-      return {
-        seq: ballData.seq,
-        raw: JSON.stringify(buildBallEnvelope(ballData, true)),
-      };
-    });
+    return [];
   }
 
-  async handleConnection(ws, matchId, since) {
+  async handleConnection(ws, channel, since) {
     ws.isAlive = true;
 
     const clientState = {
       ws,
-      matchId,
+      channel,
       state: 'REPLAYING',
       lastSentSeq: since,
       liveBuffer: [],
       cleanedUp: false,
     };
 
-    // CRITICAL: Register in room synchronously BEFORE any await so live events
-    // arriving during historical replay are captured in clientState.liveBuffer.
-    this.getRoom(matchId).add(clientState);
+    // Register synchronously before any await to prevent replay/live race gaps.
+    this.getRoom(channel).add(clientState);
 
     ws.on('pong', () => {
       ws.isAlive = true;
@@ -323,26 +287,11 @@ class MatchWebSocketManager {
     });
 
     try {
-      const matchExists = await Match.exists({ matchId });
-      if (!matchExists) {
-        this.safeSend(
-          ws,
-          JSON.stringify({
-            type: 'error',
-            code: 'MATCH_NOT_FOUND',
-            message: `Match "${matchId}" not found.`,
-          })
-        );
-        this.cleanupClient(clientState);
-        ws.close(1008, 'Match not found');
-        return;
-      }
-
       if (this.replayDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, this.replayDelayMs));
       }
 
-      const replayEntries = await this.loadMissedBalls(matchId, since);
+      const replayEntries = await this.loadMissedEvents(channel, since);
 
       if (clientState.cleanedUp || ws.readyState !== WebSocket.OPEN) {
         this.cleanupClient(clientState);
@@ -351,7 +300,6 @@ class MatchWebSocketManager {
 
       let replayedCount = 0;
 
-      // Step 1: Send historical replay strictly in ascending seq order
       for (const entry of replayEntries) {
         if (entry.seq > clientState.lastSentSeq) {
           if (!this.safeSend(ws, entry.raw)) {
@@ -363,8 +311,26 @@ class MatchWebSocketManager {
         }
       }
 
-      // Step 2 (synchronous, no await!): Drain buffered live events in ascending seq order,
-      // deduplicating any event already covered by replay, then switch state to LIVE.
+      // Send latest verified snapshot if client is behind and ring buffer had no newer entries
+      if (replayedCount === 0 && this.snapshotProvider) {
+        const snapshot = this.snapshotProvider(channel);
+        if (snapshot && (!snapshot.seq || snapshot.seq > clientState.lastSentSeq)) {
+          const payload = JSON.stringify({
+            ...snapshot,
+            channel,
+            matchId: channel,
+            replayed: true,
+            timestamp: new Date().toISOString(),
+          });
+          if (this.safeSend(ws, payload)) {
+            if (Number.isInteger(snapshot.seq) && snapshot.seq > clientState.lastSentSeq) {
+              clientState.lastSentSeq = snapshot.seq;
+            }
+            replayedCount += 1;
+          }
+        }
+      }
+
       while (clientState.liveBuffer.length > 0) {
         const pending = clientState.liveBuffer.splice(0);
         pending.sort((a, b) => a.seq - b.seq);
@@ -387,20 +353,21 @@ class MatchWebSocketManager {
         ws,
         JSON.stringify({
           type: 'replay_complete',
-          matchId,
+          channel,
+          matchId: channel,
           lastSeq: clientState.lastSentSeq,
           replayedCount,
           timestamp: new Date().toISOString(),
         })
       );
     } catch (err) {
-      console.error(`[WS] Replay failed for match=${matchId}: ${err.message}`);
+      console.error(`[WS] Replay failed for channel=${channel}: ${err.message}`);
       this.safeSend(
         ws,
         JSON.stringify({
           type: 'error',
           code: 'REPLAY_FAILED',
-          message: 'Unable to replay missed match events.',
+          message: 'Unable to replay missed live score events.',
         })
       );
       this.cleanupClient(clientState);
@@ -408,24 +375,40 @@ class MatchWebSocketManager {
     }
   }
 
-  /**
-   * Broadcast a newly persisted Ball document to all connected clients for its match.
-   * Pre-serializes the JSON payload ONCE across all sockets.
-   */
-  broadcastBall(ballDoc, { fromRemote = false } = {}) {
-    const ballData = serializeBallRecord(ballDoc);
-    const { rawLive } = this.appendToRingBuffer(ballData.matchId, ballData);
+  broadcastEvent(channel, eventPayload, { fromRemote = false } = {}) {
+    if (!channel || !eventPayload) return false;
+
+    const seq = Number(eventPayload.seq);
+    const hasSeq = Number.isInteger(seq) && seq > 0;
+
+    let rawLive;
+    if (hasSeq) {
+      const entry = this.appendToRingBuffer(channel, eventPayload);
+      if (!entry) {
+        return false; // Duplicate seq ignored
+      }
+      rawLive = entry.rawLive;
+    } else {
+      rawLive = JSON.stringify({
+        ...eventPayload,
+        channel,
+        matchId: channel,
+        replayed: false,
+        timestamp: eventPayload.timestamp || new Date().toISOString(),
+      });
+    }
+
     if (fromRemote) {
       this.metrics.remoteDeliveries += 1;
     } else {
       this.metrics.broadcastCount += 1;
-      if (this.eventBus && typeof this.eventBus.publishBall === 'function') {
-        Promise.resolve(this.eventBus.publishBall(ballData.matchId, ballData)).catch(() => {});
+      if (this.eventBus && typeof this.eventBus.publishEvent === 'function') {
+        Promise.resolve(this.eventBus.publishEvent(channel, eventPayload)).catch(() => {});
       }
     }
 
-    const room = this.rooms.get(ballData.matchId);
-    if (!room || room.size === 0) return;
+    const room = this.rooms.get(channel);
+    if (!room || room.size === 0) return true;
 
     for (const clientState of Array.from(room)) {
       if (clientState.cleanedUp || clientState.ws.readyState !== WebSocket.OPEN) {
@@ -433,24 +416,38 @@ class MatchWebSocketManager {
         continue;
       }
 
-      if (clientState.state === 'REPLAYING') {
+      if (hasSeq && clientState.state === 'REPLAYING') {
         if (clientState.liveBuffer.length >= MAX_LIVE_BUFFER_SIZE) {
           clientState.ws.close(1013, 'Buffer overflow; reconnect with last seq');
           this.cleanupClient(clientState);
           continue;
         }
-        clientState.liveBuffer.push({ seq: ballData.seq, raw: rawLive });
+        clientState.liveBuffer.push({ seq, raw: rawLive });
         continue;
       }
 
-      if (ballData.seq > clientState.lastSentSeq) {
-        if (this.safeSend(clientState.ws, rawLive)) {
-          clientState.lastSentSeq = ballData.seq;
-        } else {
-          this.cleanupClient(clientState);
-        }
+      if (hasSeq && seq <= clientState.lastSentSeq) {
+        continue;
+      }
+
+      if (this.safeSend(clientState.ws, rawLive)) {
+        if (hasSeq) clientState.lastSentSeq = seq;
+      } else {
+        this.cleanupClient(clientState);
       }
     }
+
+    return true;
+  }
+
+  getActiveMatchChannels() {
+    const active = [];
+    for (const [channel, room] of this.rooms.entries()) {
+      if (channel !== 'live' && room.size > 0) {
+        active.push(channel);
+      }
+    }
+    return active;
   }
 
   runHeartbeat() {
@@ -476,8 +473,8 @@ class MatchWebSocketManager {
   getStats() {
     let totalClients = 0;
     const rooms = {};
-    for (const [matchId, room] of this.rooms.entries()) {
-      rooms[matchId] = room.size;
+    for (const [channel, room] of this.rooms.entries()) {
+      rooms[channel] = room.size;
       totalClients += room.size;
     }
     return {
@@ -485,36 +482,6 @@ class MatchWebSocketManager {
       rooms,
       metrics: { ...this.metrics },
     };
-  }
-
-  /**
-   * Broadcast a non-ball real-time match event (e.g., prediction_locked, prediction_settled)
-   * to all connected sockets for the given matchId.
-   */
-  broadcastEvent(matchId, eventPayload, { fromRemote = false } = {}) {
-    if (!fromRemote && this.eventBus && typeof this.eventBus.publishEvent === 'function') {
-      Promise.resolve(this.eventBus.publishEvent(matchId, eventPayload)).catch(() => {});
-    }
-    if (fromRemote) {
-      this.metrics.remoteDeliveries += 1;
-    }
-
-    const room = this.rooms.get(matchId);
-    if (!room || room.size === 0) return;
-
-    const raw = JSON.stringify({
-      ...eventPayload,
-      matchId,
-      timestamp: new Date().toISOString(),
-    });
-
-    for (const clientState of Array.from(room)) {
-      if (clientState.cleanedUp || clientState.ws.readyState !== WebSocket.OPEN) {
-        this.cleanupClient(clientState);
-        continue;
-      }
-      this.safeSend(clientState.ws, raw);
-    }
   }
 
   async close() {
@@ -547,5 +514,3 @@ const wsManager = new MatchWebSocketManager();
 
 module.exports = wsManager;
 module.exports.MatchWebSocketManager = MatchWebSocketManager;
-module.exports.serializeBallRecord = serializeBallRecord;
-module.exports.buildBallEnvelope = buildBallEnvelope;

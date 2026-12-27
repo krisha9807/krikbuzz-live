@@ -128,7 +128,14 @@ export function ChatPanel({ matchId = 'demo', lastChatMessage = null }) {
         listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
     } catch (err) {
-      if (err.status === 429) {
+      if (err.status === 429 && err.code === 'MODERATION_RATE_LIMITED') {
+        setErrorBanner({
+          kind: 'moderation',
+          message:
+            err.message ||
+            'Chat moderation is briefly rate-limited. Please wait a moment and try again.',
+        });
+      } else if (err.status === 429) {
         const retrySec = err.details?.[0]?.retryAfterSeconds || 10;
         setCooldownSeconds(retrySec);
         setErrorBanner({

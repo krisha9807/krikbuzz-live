@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { PREDICTION_BUCKETS } = require('../engine/predictionEngine');
+const PREDICTION_BUCKETS = ['0-5', '6-10', '11+'];
 
 /**
  * Unique settlement ledger guaranteeing each over can be settled at most once,

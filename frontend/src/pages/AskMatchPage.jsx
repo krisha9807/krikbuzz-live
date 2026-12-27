@@ -1,9 +1,11 @@
+import { Sparkles } from 'lucide-react';
 import AskMatchPanel from '../components/AskMatchPanel';
 import StatusBadge from '../components/StatusBadge';
+import EmptyState from '../components/EmptyState';
 import { useMatchStream } from '../context/MatchStreamContext';
 
 export function AskMatchPage() {
-  const { match, wsStatus, lastSeq } = useMatchStream();
+  const { match } = useMatchStream();
 
   return (
     <div className="space-y-6 animate-fade-up">
@@ -16,16 +18,24 @@ export function AskMatchPage() {
             Ask the Match
           </h1>
           <p className="mt-1 text-sm text-kb-secondary">
-            Ask natural-language cricket questions grounded strictly in verified MongoDB statistics.
+            Ask questions grounded strictly in verified real live match data from SportScore.
           </p>
         </div>
         <StatusBadge
-          status={wsStatus === 'live' ? 'live' : 'loading'}
-          label={wsStatus === 'live' ? `DATA SEQ #${lastSeq}` : 'SYNCING'}
+          status={match ? 'live' : 'planned'}
+          label={match ? 'LIVE MATCH SELECTED' : 'NO LIVE MATCH'}
         />
       </div>
 
-      <AskMatchPanel matchId={match?.matchId || 'demo'} />
+      {!match ? (
+        <EmptyState
+          icon={Sparkles}
+          title="No live cricket matches currently."
+          description="Not enough verified match data available."
+        />
+      ) : (
+        <AskMatchPanel matchId={match.slug} />
+      )}
     </div>
   );
 }

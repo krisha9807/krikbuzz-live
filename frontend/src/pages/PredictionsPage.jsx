@@ -1,13 +1,8 @@
 import { Target } from 'lucide-react';
-import PredictionPanel from '../components/PredictionPanel';
+import Card from '../components/Card';
 import StatusBadge from '../components/StatusBadge';
-import EmptyState from '../components/EmptyState';
-import { ScoreboardSkeleton } from '../components/Skeleton';
-import { useMatchStream } from '../context/MatchStreamContext';
 
 export function PredictionsPage() {
-  const { match, lastEvent, loading, wsStatus } = useMatchStream();
-
   return (
     <div className="space-y-6 animate-fade-up">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -18,27 +13,21 @@ export function PredictionsPage() {
           <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-kb-text">
             Next-Over Predictions
           </h1>
-          <p className="mt-1 text-sm text-kb-secondary">
-            Pick the run bucket before the over begins. Locks and scores update live over WebSocket.
-          </p>
         </div>
-        <StatusBadge
-          status={wsStatus === 'live' ? 'live' : 'loading'}
-          label={wsStatus === 'live' ? 'WS LIVE' : 'CONNECTING'}
-        />
+        <StatusBadge status="planned" label="PAUSED" />
       </div>
 
-      {loading ? (
-        <ScoreboardSkeleton />
-      ) : !match ? (
-        <EmptyState
-          icon={Target}
-          title="No match loaded"
-          description="Predictions become available once a live match is active."
-        />
-      ) : (
-        <PredictionPanel match={match} lastEvent={lastEvent} />
-      )}
+      <Card className="p-8 text-center space-y-3">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-kb-border bg-kb-surface text-kb-secondary">
+          <Target className="h-6 w-6" aria-hidden="true" />
+        </div>
+        <h2 className="font-display text-lg font-bold text-kb-text">
+          Predictions Disabled for Real-Data Mode
+        </h2>
+        <p className="mx-auto max-w-xl text-sm text-kb-secondary leading-relaxed">
+          Simulated matches have been completely removed. Because SportScore&apos;s free API provides periodic score updates rather than verified ball-by-ball over settlement events, predictions are paused so fake results are never generated.
+        </p>
+      </Card>
     </div>
   );
 }

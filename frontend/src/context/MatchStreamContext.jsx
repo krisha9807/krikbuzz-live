@@ -7,18 +7,15 @@ import {
   useRef,
   useState,
 } from 'react';
-import { checkHealth, fetchMatches, fetchMatchBallsSince } from '../services/api';
+import { checkHealth, fetchLiveCricketMatches } from '../services/api';
 import { useToast } from './ToastContext';
-import { loadOfflineSnapshot, saveOfflineSnapshot } from '../utils/offlineCache';
-import { notifyWicketFall } from '../utils/wicketNotifications';
 
 const MatchStreamContext = createContext(null);
+const SEQ_KEY = 'kb_real_live_seq';
 
-const seqStorageKey = (matchId) => `kb_last_seq_${matchId}`;
-
-const readStoredSeq = (matchId) => {
+const readStoredSeq = () => {
   try {
-    const raw = sessionStorage.getItem(seqStorageKey(matchId));
+    const raw = sessionStorage.getItem(SEQ_KEY);
     const parsed = Number.parseInt(raw || '0', 10);
     return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
   } catch (_err) {
@@ -26,57 +23,125 @@ const readStoredSeq = (matchId) => {
   }
 };
 
-const writeStoredSeq = (matchId, seq) => {
+const writeStoredSeq = (seq) => {
   try {
-    sessionStorage.setItem(seqStorageKey(matchId), String(seq));
+    sessionStorage.setItem(SEQ_KEY, String(seq));
   } catch (_err) {
-    // Ignore storage quota errors
+    // Ignore storage issues
   }
 };
 
-const buildWsUrl = (matchId, since) => {
+export const buildWsUrl = (channel, since = 0) => {
   const configured = import.meta.env.VITE_WS_URL;
   if (configured) {
     const base = configured.replace(/\/$/, '');
-    return `${base}?matchId=${encodeURIComponent(matchId)}&since=${since}`;
+    return `${base}?channel=${encodeURIComponent(channel)}&since=${since}`;
   }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`;
+  return `${protocol}//${window.location.host}/ws?channel=${encodeURIComponent(channel)}&since=${since}`;
 };
 
 export function MatchStreamProvider({ children }) {
   const { pushToast } = useToast();
-
-  const [activeMatchId, setActiveMatchId] = useState('demo');
-  const [matches, setMatches] = useState([]);
-  const [match, setMatch] = useState(null);
-  const [balls, setBalls] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [healthStatus, setHealthStatus] = useState('loading');
-
-  const [wsStatus, setWsStatus] = useState('idle'); // idle | connecting | replaying | live | reconnecting
-  const [lastSeq, setLastSeq] = useState(0);
-  const [wsError, setWsError] = useState('');
-  const [lastEvent, setLastEvent] = useState(null);
-  const [lastChatMessage, setLastChatMessage] = useState(null);
-  const [liveAnnouncement, setLiveAnnouncement] = useState('');
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
-  const [usingCachedData, setUsingCachedData] = useState(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState(null);
-
-  const lastSeqRef = useRef(0);
-  const hydratedRef = useRef(false);
   const pushToastRef = useRef(pushToast);
   pushToastRef.current = pushToast;
 
-  // Listen to browser online/offline transitions
+  const [matches, setMatches] = useState([]);
+  const [selectedSlug, setSelectedSlug] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [warning, setWarning] = useState('');
+  const [healthStatus, setHealthStatus] = useState('loading');
+  const [wsStatus, setWsStatus] = useState('connecting');
+  const [lastSeq, setLastSeq] = useState(0);
+  const [lastChatMessage, setLastChatMessage] = useState(null);
+  const [fetchedAt, setFetchedAt] = useState(null);
+  const [attribution, setAttribution] = useState('Powered by SportScore');
+  const [attributionUrl, setAttributionUrl] = useState('https://sportscore.com');
+  const [pollIntervalSeconds, setPollIntervalSeconds] = useState(60);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  const lastSeqRef = useRef(0);
+
+  const applyLivePayload = useCallback((payload) => {
+    if (!payload || !Array.isArray(payload.matches)) return;
+    // Strictly live matches only (defense in depth on client too)
+    const onlyLive = payload.matches.filter(
+      (m) =>
+        m &&
+        (m.isLive === true ||
+          ['live', 'inprogress', 'in_progress'].includes(
+            String(m.status || '').toLowerCase()
+          ))
+    );
+
+    setMatches(onlyLive);
+    setSelectedSlug((prev) => {
+      if (prev && onlyLive.some((m) => m.slug === prev)) return prev;
+      return onlyLive[0]?.slug || '';
+    });
+    setFetchedAt(payload.fetchedAt || new Date().toISOString());
+    setAttribution(payload.attribution || 'Powered by SportScore');
+    setAttributionUrl(payload.attributionUrl || 'https://sportscore.com');
+    if (payload.pollIntervalSeconds) {
+      setPollIntervalSeconds(payload.pollIntervalSeconds);
+    }
+    setWarning(payload.warning || '');
+    setError('');
+    setLoading(false);
+
+    if (typeof payload.seq === 'number' && payload.seq > lastSeqRef.current) {
+      lastSeqRef.current = payload.seq;
+      setLastSeq(payload.seq);
+      writeStoredSeq(payload.seq);
+    }
+  }, []);
+
+  const refreshMetadata = useCallback(
+    async ({ manual = false } = {}) => {
+      if (manual) setRefreshing(true);
+      try {
+        const [healthRes, liveRes] = await Promise.allSettled([
+          checkHealth(),
+          fetchLiveCricketMatches(),
+        ]);
+
+        if (healthRes.status === 'fulfilled' && healthRes.value?.status === 'ok') {
+          setHealthStatus('online');
+        } else {
+          setHealthStatus('offline');
+        }
+
+        if (liveRes.status === 'fulfilled') {
+          applyLivePayload(liveRes.value);
+        } else {
+          const err = liveRes.reason;
+          setError(
+            err?.code === 'SPORTSCORE_NOT_CONFIGURED'
+              ? err.message
+              : 'Live cricket data temporarily unavailable.'
+          );
+          setMatches([]);
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [applyLivePayload]
+  );
+
+  useEffect(() => {
+    refreshMetadata({ manual: false });
+  }, [refreshMetadata]);
+
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
-      setUsingCachedData(false);
+      refreshMetadata({ manual: false });
     };
     const onOffline = () => {
       setIsOnline(false);
@@ -88,112 +153,24 @@ export function MatchStreamProvider({ children }) {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, []);
-
-  const refreshMetadata = useCallback(async () => {
-    try {
-      const [healthRes, matchesRes] = await Promise.all([
-        checkHealth(),
-        fetchMatches(),
-      ]);
-
-      setHealthStatus(healthRes?.status === 'ok' ? 'online' : 'offline');
-
-      const list = Array.isArray(matchesRes?.matches) ? matchesRes.matches : [];
-      setMatches(list);
-
-      const selected =
-        list.find((m) => m.matchId === activeMatchId) || list[0] || null;
-
-      setMatch(selected);
-      if (selected && selected.matchId !== activeMatchId) {
-        setActiveMatchId(selected.matchId);
-      }
-      setUsingCachedData(false);
-      setLastSyncedAt(new Date().toISOString());
-      setError('');
-    } catch (err) {
-      setHealthStatus('offline');
-      // Offline scorecard fallback: load last cached match snapshot if available
-      const cached = loadOfflineSnapshot(activeMatchId);
-      if (cached && cached.match) {
-        setMatch(cached.match);
-        setBalls(cached.balls || []);
-        setLastSyncedAt(cached.savedAt || null);
-        setUsingCachedData(true);
-        setError('');
-      } else {
-        setError(err.message || 'Unable to reach the backend API.');
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [activeMatchId]);
-
-  useEffect(() => {
-    refreshMetadata();
   }, [refreshMetadata]);
 
-  // Persist latest live match snapshot for offline scorecard support (B3)
+  // Persistent WebSocket connection on channel=live (periodic verified updates, zero fake balls)
   useEffect(() => {
-    if (!match?.matchId || usingCachedData) return;
-    saveOfflineSnapshot(match.matchId, { match, balls, lastSeq });
-    setLastSyncedAt(new Date().toISOString());
-  }, [match, balls, lastSeq, usingCachedData]);
-
-  // Load initial historical balls once when active match is ready so UI shows
-  // full history immediately even after a page reload preserving lastSeq.
-  useEffect(() => {
-    if (!match?.matchId || hydratedRef.current) return;
-    hydratedRef.current = true;
-    fetchMatchBallsSince(match.matchId, 0)
-      .then((res) => {
-        if (Array.isArray(res?.balls) && res.balls.length > 0) {
-          setBalls((prev) => {
-            const seen = new Set(prev.map((b) => b.seq));
-            const merged = [...prev];
-            for (const b of res.balls) {
-              if (!seen.has(b.seq)) {
-                merged.push(b);
-                seen.add(b.seq);
-              }
-            }
-            merged.sort((a, b) => a.seq - b.seq);
-            return merged.slice(-200);
-          });
-        }
-      })
-      .catch(() => {
-        // WS replay will still deliver missed balls
-      });
-  }, [match?.matchId]);
-
-  // Single persistent native WebSocket connection shared across ALL pages
-  useEffect(() => {
-    if (!match?.matchId) return undefined;
-
-    const matchId = match.matchId;
     let cancelled = false;
     let socket = null;
     let reconnectTimer = null;
     let attempt = 0;
 
-    // Preserve last received seq across page refreshes, clamping if DB was reset
-    let initialSeq = readStoredSeq(matchId);
-    if (typeof match.lastSeq === 'number' && initialSeq > match.lastSeq) {
-      initialSeq = match.lastSeq;
-      writeStoredSeq(matchId, initialSeq);
-    }
-    lastSeqRef.current = initialSeq;
-    setLastSeq(initialSeq);
+    const stored = readStoredSeq();
+    lastSeqRef.current = stored;
+    setLastSeq(stored);
 
     const connect = () => {
       if (cancelled) return;
       setWsStatus(attempt === 0 ? 'connecting' : 'reconnecting');
-      setWsError('');
 
-      const url = buildWsUrl(matchId, lastSeqRef.current);
-      socket = new WebSocket(url);
+      socket = new WebSocket(buildWsUrl('live', lastSeqRef.current));
 
       socket.onopen = () => {
         if (cancelled) return;
@@ -210,56 +187,11 @@ export function MatchStreamProvider({ children }) {
           return;
         }
 
-        if (msg.type === 'ball' && msg.ball) {
-          if (msg.seq > lastSeqRef.current) {
-            lastSeqRef.current = msg.seq;
-            setLastSeq(msg.seq);
-            writeStoredSeq(matchId, msg.seq);
-
-            const ball = msg.ball;
-            setBalls((prev) => {
-              if (prev.some((b) => b.seq === ball.seq)) return prev;
-              const next = [...prev, ball];
-              next.sort((a, b) => a.seq - b.seq);
-              return next.slice(-200);
-            });
-
-            setMatch((prev) => {
-              if (!prev || prev.matchId !== ball.matchId) return prev;
-              const s = ball.scoreAfter;
-              return {
-                ...prev,
-                innings: ball.innings,
-                currentScore: s?.currentScore ?? prev.currentScore,
-                wickets: s?.wickets ?? prev.wickets,
-                legalBalls: s?.legalBalls ?? prev.legalBalls,
-                overs: s?.overs ?? prev.overs,
-                runRate: s?.runRate ?? prev.runRate,
-                lastSeq: Math.max(prev.lastSeq || 0, ball.seq),
-                striker: ball.batter || prev.striker,
-                currentBowler: ball.bowler || prev.currentBowler,
-              };
-            });
-
-            // Only announce live events (never spam replay bursts)
-            if (!msg.replayed) {
-              const scoreText = `${ball.scoreAfter?.currentScore ?? 0} for ${ball.scoreAfter?.wickets ?? 0}`;
-              if (ball.wicket) {
-                setLiveAnnouncement(`Wicket! ${ball.batter} dismissed (${ball.wicketType}). Score ${scoreText}.`);
-                notifyWicketFall(ball); // Deduplicated browser push notification (B1)
-                pushToastRef.current({
-                  tone: 'wicket',
-                  title: `WICKET · ${ball.oversDisplay}`,
-                  message: `${ball.batter} out (${ball.wicketType}) off ${ball.bowler}. Score: ${ball.scoreAfter?.currentScore}/${ball.scoreAfter?.wickets}`,
-                  durationMs: 6000,
-                });
-              } else {
-                setLiveAnnouncement(
-                  `Ball ${ball.oversDisplay}: ${ball.label}. Score ${scoreText}.`
-                );
-              }
-            }
+        if (msg.type === 'live_matches_updated') {
+          if (typeof msg.seq === 'number' && msg.seq <= lastSeqRef.current) {
+            return; // Deduplicate
           }
+          applyLivePayload(msg);
           return;
         }
 
@@ -268,24 +200,8 @@ export function MatchStreamProvider({ children }) {
           if (typeof msg.lastSeq === 'number' && msg.lastSeq > lastSeqRef.current) {
             lastSeqRef.current = msg.lastSeq;
             setLastSeq(msg.lastSeq);
-            writeStoredSeq(matchId, msg.lastSeq);
+            writeStoredSeq(msg.lastSeq);
           }
-          return;
-        }
-
-        if (msg.type === 'commentary_updated' && typeof msg.seq === 'number') {
-          setBalls((prev) =>
-            prev.map((b) =>
-              b.seq === msg.seq
-                ? {
-                    ...b,
-                    commentary: msg.commentary,
-                    commentaryStatus: msg.commentaryStatus,
-                  }
-                : b
-            )
-          );
-          setLastEvent(msg);
           return;
         }
 
@@ -294,43 +210,19 @@ export function MatchStreamProvider({ children }) {
           return;
         }
 
-        if (
-          msg.type === 'prediction_locked' ||
-          msg.type === 'prediction_settled' ||
-          msg.type === 'leaderboard_updated' ||
-          msg.type === 'summary_ready'
-        ) {
-          setLastEvent(msg);
-          if (msg.type === 'prediction_settled') {
-            pushToastRef.current({
-              tone: 'success',
-              title: `Over ${msg.over} Settled`,
-              message: `Actual runs: ${msg.actualRuns} (${msg.actualBucket}). Leaderboard updated!`,
-            });
-          } else if (msg.type === 'summary_ready') {
-            pushToastRef.current({
-              tone: 'info',
-              title: `Innings ${msg.innings} Summary Ready`,
-              message: 'Three verified match highlights are now available.',
-            });
-          }
-          return;
-        }
-
-        if (msg.type === 'error') {
-          setWsError(msg.message || 'WebSocket error.');
+        if (msg.type === 'provider_error') {
+          setWarning(msg.message || 'Live cricket data temporarily unavailable.');
         }
       };
 
       socket.onerror = () => {
-        if (cancelled) return;
-        setWsError('WebSocket connection interrupted.');
+        // Reconnect handled by onclose
       };
 
       socket.onclose = () => {
         if (cancelled) return;
         attempt += 1;
-        setWsStatus('reconnecting');
+        setWsStatus(navigator.onLine ? 'reconnecting' : 'offline');
         const delayMs =
           Math.min(10000, 500 * 2 ** Math.min(attempt, 5)) +
           Math.floor(Math.random() * 250);
@@ -345,54 +237,56 @@ export function MatchStreamProvider({ children }) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (socket) socket.close();
     };
-  }, [match?.matchId]);
+  }, [applyLivePayload]);
+
+  const match = useMemo(
+    () => matches.find((m) => m.slug === selectedSlug) || matches[0] || null,
+    [matches, selectedSlug]
+  );
 
   const value = useMemo(
     () => ({
-      activeMatchId,
-      setActiveMatchId,
       matches,
       match,
-      balls,
+      selectedSlug: match?.slug || '',
+      setSelectedSlug,
       loading,
+      refreshing,
       error,
+      warning,
       healthStatus,
       wsStatus,
       lastSeq,
-      wsError,
-      lastEvent,
       lastChatMessage,
+      fetchedAt,
+      attribution,
+      attributionUrl,
+      pollIntervalSeconds,
       isOnline,
-      usingCachedData,
-      lastSyncedAt,
       refreshMetadata,
     }),
     [
-      activeMatchId,
       matches,
       match,
-      balls,
       loading,
+      refreshing,
       error,
+      warning,
       healthStatus,
       wsStatus,
       lastSeq,
-      wsError,
-      lastEvent,
       lastChatMessage,
+      fetchedAt,
+      attribution,
+      attributionUrl,
+      pollIntervalSeconds,
       isOnline,
-      usingCachedData,
-      lastSyncedAt,
       refreshMetadata,
     ]
   );
 
   return (
     <MatchStreamContext.Provider value={value}>
-      {/* Screen-reader live region for score & wicket announcements */}
-      <div role="status" aria-live="polite" className="sr-only">
-        {liveAnnouncement}
-      </div>
       {children}
     </MatchStreamContext.Provider>
   );
